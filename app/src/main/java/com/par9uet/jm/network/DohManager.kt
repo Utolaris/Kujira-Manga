@@ -5,6 +5,7 @@ import com.par9uet.jm.storage.DohPreferences
 import com.par9uet.jm.storage.DohPreferencesEditor
 import com.par9uet.jm.utils.applyCertificateTrust
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -179,7 +180,10 @@ class DohManager(
             testResolver = resolver
             resolver.lookup("www.qq.com")
             DohLatencyResult(elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt))
-        }.getOrElse { DohLatencyResult(error = it.message ?: "测试失败") }.also {
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            DohLatencyResult(error = error.message ?: "测试失败")
+        }.also {
             testResolver?.close()
         }
         _latencyState.value = _latencyState.value + (server.id to result)

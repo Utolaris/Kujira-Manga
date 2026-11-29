@@ -9,6 +9,7 @@ import com.par9uet.jm.cache.migration.CacheMigrationFeedback
 import com.par9uet.jm.cache.migration.CacheMigrationNotifications
 import com.par9uet.jm.cache.migration.CacheMigrationOutcome
 import com.par9uet.jm.cache.migration.CacheMigrationWork
+import kotlinx.coroutines.CancellationException
 
 /**
  * L1 entry: reads the requested target tree, hands the migration to the coordinator and maps the
@@ -26,7 +27,12 @@ class CacheMigrationWorker(
 
         override suspend fun progress(percent: Int, stage: String) {
             // A dropped progress update must never abort a migration that is otherwise complete.
-            runCatching { publish(percent, stage) }
+            try {
+                publish(percent, stage)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+            }
         }
     }
 

@@ -21,7 +21,7 @@ class ResponseConverterFactory(
         annotations: Array<Annotation>,
         retrofit: Retrofit
     ): Converter<ResponseBody, *> {
-        val elementAdapter = Gson().getAdapter(TypeToken.get(type))
+        val elementAdapter = gson.getAdapter(TypeToken.get(type))
         return Converter<ResponseBody, Any> { responseBody ->
             val body = responseBody.string()
             val json = gson.fromJson(body, JsonObject::class.java)
