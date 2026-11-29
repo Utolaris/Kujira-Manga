@@ -42,6 +42,7 @@ data class SettingsUiState(
     val appLockHasPassword: Boolean = false,
     val appLockHasPattern: Boolean = false,
     val doh: DohSettingsState = DohSettingsState(),
+    val dohSummaryText: String = "已关闭",
     val gridColumns: GridColumnsSnapshot = GridColumnsSnapshot(),
     /** null = 尚未判定（首个非零窗口宽度决定默认值）。 */
     val tabletLayoutEnabled: Boolean? = null,
@@ -49,6 +50,13 @@ data class SettingsUiState(
     val hideNavigationButtons: Boolean? = null,
     val cacheBudgetMb: Int = 1024,
 ) {
+    /** Human-readable one-line summary of the cache notification state. */
+    fun notificationSummaryText(): String = when {
+        !notification.show -> "关闭"
+        notification.showName -> "开启并显示漫画名"
+        else -> "开启但不显示漫画名"
+    }
+
     /** Human-readable one-line summary of the current app lock state. */
     fun appLockSummaryText(): String {
         if (!appLockEnabled) return "未启用"
@@ -217,6 +225,7 @@ class SettingsViewModel(
             appLockHasPassword = misc.appLock.hasPassword,
             appLockHasPattern = misc.appLock.hasPattern,
             doh = misc.doh,
+            dohSummaryText = formatDohSummary(misc.doh),
             clipboardAutoDetectEnabled = misc.misc.clipboardAutoDetectEnabled,
             gridColumns = GridColumnsSnapshot(
                 home = misc.misc.gridColumns.home,
@@ -284,6 +293,19 @@ class SettingsViewModel(
     /** 导航按钮可见性；显式写入后不再跟随平板布局默认值。 */
     fun setHideNavigationButtons(hidden: Boolean) =
         localSettingManager.setHideNavigationButtons(hidden)
+
+    private fun formatDohSummary(doh: DohSettingsState): String = when {
+        !doh.enabled -> "已关闭"
+        doh.autoStart -> {
+            val serverName = com.par9uet.jm.network.resolveDohServer(
+                doh.serverId,
+                doh.customServerName,
+                doh.customServerUrl,
+            ).name
+            "已启用 · $serverName"
+        }
+        else -> "已开启（未自启）"
+    }
 
     companion object {
         private val AVAILABLE_API_SET = AVAILABLE_APIS.toSet()

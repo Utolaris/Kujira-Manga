@@ -1,4 +1,4 @@
-package com.par9uet.jm.ui.state
+package com.par9uet.jm.ui.viewModel
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

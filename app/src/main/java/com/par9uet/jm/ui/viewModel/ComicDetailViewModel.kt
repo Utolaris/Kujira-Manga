@@ -21,7 +21,6 @@ import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.ui.pagingSource.ComicCommentPagingSource
-import com.par9uet.jm.ui.state.CommentSubmissionGate
 import com.par9uet.jm.core.AppHaptics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

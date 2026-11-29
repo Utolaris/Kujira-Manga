@@ -355,20 +355,7 @@ fun LocalSettingScreen(
                     SettingsNavigationRow(
                         Icons.Rounded.Dns,
                         "DoH 加密 DNS",
-                        if (ui.doh.enabled) {
-                            if (ui.doh.enabled && ui.doh.autoStart) {
-                                val serverName = com.par9uet.jm.network.resolveDohServer(
-                                    ui.doh.serverId,
-                                    ui.doh.customServerName,
-                                    ui.doh.customServerUrl,
-                                ).name
-                                "已启用 · $serverName"
-                            } else {
-                                "已开启（未自启）"
-                            }
-                        } else {
-                            "已关闭"
-                        }
+                        ui.dohSummaryText,
                     ) {
                         mainNavController.navigate("dohSetting")
                     }
@@ -400,7 +387,7 @@ fun LocalSettingScreen(
             }
             item {
                 SettingsSection(title = "\u901a\u77e5") {
-                    SettingsNavigationRow(Icons.Rounded.Notifications, "\u901a\u77e5\u7ba1\u7406", notificationText(ui.notification)) {
+                    SettingsNavigationRow(Icons.Rounded.Notifications, "\u901a\u77e5\u7ba1\u7406", ui.notificationSummaryText()) {
                         openSetting(SettingType.NotificationManagement)
                     }
                 }
@@ -771,13 +758,6 @@ private fun readModeText(value: String): String {
     }
 }
 
-private fun notificationText(notification: com.par9uet.jm.storage.CacheNotificationSetting): String {
-    return when {
-        !notification.show -> "\u5173\u95ed"
-        notification.showName -> "\u5f00\u542f\u5e76\u663e\u793a\u6f2b\u753b\u540d"
-        else -> "\u5f00\u542f\u4f46\u4e0d\u663e\u793a\u6f2b\u753b\u540d"
-    }
-}
 
 private fun settingTitle(type: SettingType): String {
     return when (type) {

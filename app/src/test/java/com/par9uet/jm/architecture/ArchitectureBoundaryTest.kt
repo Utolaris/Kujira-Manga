@@ -79,9 +79,13 @@ class ArchitectureBoundaryTest {
             // UI only speaks favorites.model ports/contracts; Room/session impl stay in data.
             addAll(forbiddenImports("ui", listOf("com.par9uet.jm.favorites.data.")))
             addAll(forbiddenQualifiedUsages("ui", listOf("com.par9uet.jm.favorites.data.")))
-            // Screens must not touch cache policy objects; VM injects stops/slices.
-            addAll(forbiddenImports("ui/screens", listOf("com.par9uet.jm.cache.")))
-            addAll(forbiddenQualifiedUsages("ui/screens", listOf("com.par9uet.jm.cache.")))
+            // Screens must not touch cache/network/storage directly; VM injects UI state/actions.
+            addAll(forbiddenImports("ui/screens", listOf(
+                "com.par9uet.jm.cache.", "com.par9uet.jm.network.", "com.par9uet.jm.storage.",
+            )))
+            addAll(forbiddenQualifiedUsages("ui/screens", listOf(
+                "com.par9uet.jm.cache.", "com.par9uet.jm.network.", "com.par9uet.jm.storage.",
+            )))
             // 导出模式是界面契约（download/model），Screen 不直接依赖 L3 导出实现包。
             addAll(forbiddenImports("ui/screens", listOf("com.par9uet.jm.download.export.")))
             addAll(forbiddenQualifiedUsages("ui/screens", listOf("com.par9uet.jm.download.export.")))

@@ -1,4 +1,4 @@
-package com.par9uet.jm.ui.state
+package com.par9uet.jm.ui.viewModel
 
 import java.util.concurrent.atomic.AtomicBoolean
 
