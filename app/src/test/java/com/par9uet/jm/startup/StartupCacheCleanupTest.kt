@@ -3,8 +3,8 @@ package com.par9uet.jm.startup
 import com.par9uet.jm.cache.CacheArea
 import com.par9uet.jm.cache.CacheBudget
 import com.par9uet.jm.cache.CacheSize
-import com.par9uet.jm.cache.atom.CacheFiles
-import com.par9uet.jm.cache.molecule.CacheCleanupOperations
+import com.par9uet.jm.cache.CacheFiles
+import com.par9uet.jm.cache.CacheCleanupOperations
 import com.par9uet.jm.data.models.LauncherDisguise
 import com.par9uet.jm.data.models.LocalSetting
 import com.par9uet.jm.launcher.LauncherIdentityApplier

@@ -208,19 +208,19 @@ val appModule = module {
     single { ToastManager() }
     // 全局列表位置记录：首页 / 收藏夹 / 历史 / 搜索共用一份，进入漫画再返回维持原位置。
     single { com.par9uet.jm.ui.models.ListPositionMemory() }
-    single<com.par9uet.jm.cache.atom.ExternalDownloadSize> {
+    single<com.par9uet.jm.cache.ExternalDownloadSize> {
         com.par9uet.jm.cache.DocumentTreeDownloadSize(get<android.content.Context>())
     }
-    single<com.par9uet.jm.cache.atom.CacheFiles> {
+    single<com.par9uet.jm.cache.CacheFiles> {
         val context = get<android.content.Context>()
-        com.par9uet.jm.cache.atom.DeviceCacheFiles(
+        com.par9uet.jm.cache.DeviceCacheFiles(
             cacheDirectory = context.cacheDir,
-            externalDownloadSize = get<com.par9uet.jm.cache.atom.ExternalDownloadSize>(),
+            externalDownloadSize = get<com.par9uet.jm.cache.ExternalDownloadSize>(),
             downloadDirectory = com.par9uet.jm.cache.getDownloadDir(context),
         )
     }
     single {
-        com.par9uet.jm.cache.molecule.CacheCleanupOperations(
+        com.par9uet.jm.cache.CacheCleanupOperations(
             get(),
             clearCoverCache = {
                 kotlinx.coroutines.withContext(com.par9uet.jm.core.concurrent.backgroundIoDispatcher()) {

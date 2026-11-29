@@ -2,7 +2,6 @@ package com.par9uet.jm.cache
 
 import android.content.Context
 import android.provider.DocumentsContract
-import com.par9uet.jm.cache.atom.ExternalDownloadSize
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext
 

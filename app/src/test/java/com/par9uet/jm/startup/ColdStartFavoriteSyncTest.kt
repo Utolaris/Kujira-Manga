@@ -31,8 +31,8 @@ import com.par9uet.jm.storage.UserStorage
 import java.lang.reflect.Proxy
 import java.lang.reflect.Type
 import com.par9uet.jm.cache.CacheSize
-import com.par9uet.jm.cache.atom.CacheFiles
-import com.par9uet.jm.cache.molecule.CacheCleanupOperations
+import com.par9uet.jm.cache.CacheFiles
+import com.par9uet.jm.cache.CacheCleanupOperations
 import com.par9uet.jm.notification.NotificationSource
 import com.par9uet.jm.notification.NotificationUnreadCoordinator
 import com.par9uet.jm.notification.model.NotificationUnreadCounts

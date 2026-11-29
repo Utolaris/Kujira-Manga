@@ -3,7 +3,7 @@ package com.par9uet.jm.ui.viewModel
 import com.par9uet.jm.cache.CacheArea
 import com.par9uet.jm.cache.CacheBudget
 import com.par9uet.jm.cache.CacheSize
-import com.par9uet.jm.cache.atom.CacheFiles
+import com.par9uet.jm.cache.CacheFiles
 import com.par9uet.jm.storage.LocalSettingLoadResult
 import com.par9uet.jm.storage.LocalSettingManager
 import com.par9uet.jm.storage.LocalSettingPersistence
@@ -47,7 +47,7 @@ class CacheCleanupViewModelTest {
         clearReader: suspend () -> Unit, clearDownloads: suspend (suspend () -> Unit) -> Unit,
         toast: ToastManager,
     ) = CacheCleanupViewModel(files, manager,
-        com.par9uet.jm.cache.molecule.CacheCleanupOperations(files, {}, clearReader, clearDownloads), toast)
+        com.par9uet.jm.cache.CacheCleanupOperations(files, {}, clearReader, clearDownloads), toast)
 
 
     private fun sampleScan() = listOf(

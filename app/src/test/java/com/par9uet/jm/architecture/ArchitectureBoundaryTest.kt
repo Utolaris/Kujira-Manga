@@ -190,7 +190,6 @@ class ArchitectureBoundaryTest {
                     "java.io.", "kotlinx.coroutines.", "com.par9uet.jm.download.coordinator.DownloadManager",
                     "com.par9uet.jm.reader.ReaderImagePipeline", "com.par9uet.jm.database.",
                     "com.par9uet.jm.download.export.export", "com.par9uet.jm.download.export.getCachedComicInfo",
-                    "com.par9uet.jm.cache.atom.",
                 )))
             }
             // 2026-09-13 表现层第三步：详情/阅读下载与提取编码取数下沉 L2。
@@ -240,7 +239,7 @@ class ArchitectureBoundaryTest {
             addAll(forbiddenQualifiedUsages("ui/screens/ExtractCodeScreen.kt", listOf(
                 "com.par9uet.jm.repository.",
             )))
-            addAll(forbiddenImports("cache/atom", listOf(
+            addAll(forbiddenImports("cache/CacheFiles.kt", listOf(
                 "com.par9uet.jm.ui.", "com.par9uet.jm.store.", "com.par9uet.jm.reader.",
             )))
             addAll(forbiddenImports("download/coordinator/DownloadManager.kt", listOf(

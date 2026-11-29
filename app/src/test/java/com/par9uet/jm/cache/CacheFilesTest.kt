@@ -1,6 +1,5 @@
-package com.par9uet.jm.cache.atom
+package com.par9uet.jm.cache
 
-import com.par9uet.jm.cache.CacheArea
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest

@@ -1,7 +1,5 @@
-package com.par9uet.jm.cache.atom
+package com.par9uet.jm.cache
 
-import com.par9uet.jm.cache.CacheArea
-import com.par9uet.jm.cache.CacheSize
 import java.io.File
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext

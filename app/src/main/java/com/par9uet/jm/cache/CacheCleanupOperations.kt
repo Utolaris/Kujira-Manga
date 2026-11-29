@@ -1,7 +1,5 @@
-package com.par9uet.jm.cache.molecule
+package com.par9uet.jm.cache
 
-import com.par9uet.jm.cache.CacheArea
-import com.par9uet.jm.cache.atom.CacheFiles
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 

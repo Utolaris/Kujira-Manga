@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.par9uet.jm.cache.CacheArea
 import com.par9uet.jm.cache.CacheBudget
-import com.par9uet.jm.cache.atom.CacheFiles
-import com.par9uet.jm.cache.molecule.CacheCleanupOperations
+import com.par9uet.jm.cache.CacheFiles
+import com.par9uet.jm.cache.CacheCleanupOperations
 import com.par9uet.jm.cache.CacheSize
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.storage.LocalSettingManager

@@ -3,6 +3,7 @@ package com.par9uet.jm.cache
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import com.google.gson.Gson
 import com.par9uet.jm.database.model.DownloadComic
@@ -11,6 +12,8 @@ import java.io.OutputStream
 import java.nio.charset.Charset
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+private val cacheConfigGson = Gson()
 
 fun openCacheOutputStream(context: Context, path: String): OutputStream =
     if (isDocumentCachePath(path)) {
@@ -21,6 +24,7 @@ fun openCacheOutputStream(context: Context, path: String): OutputStream =
         File(path).also { it.parentFile?.mkdirs() }.outputStream()
     }
 
+@VisibleForTesting
 fun cachePathExists(context: Context, path: String): Boolean = if (isDocumentCachePath(path)) {
     runCatching {
         context.contentResolver.query(
@@ -86,6 +90,7 @@ fun cachePathLength(context: Context, path: String): Long = if (isDocumentCacheP
 } else File(path).length()
 
 /** Some SAF providers do not expose COLUMN_SIZE even for non-empty files. */
+@VisibleForTesting
 fun cachePathHasContent(context: Context, path: String): Boolean {
     return cachePathContentStatus(context, path) == CachePathContent.HAS_CONTENT
 }
@@ -150,7 +155,7 @@ fun listComicImageEntriesOrThrow(context: Context, directoryPath: String): List<
         if (!directory.isDirectory) return emptyList()
         val files = directory.listFiles() ?: error("无法读取缓存目录")
         return files
-            .filter { it.isFile && it.extension.lowercase() in setOf("webp", "jpg", "jpeg", "png") }
+            .filter { it.isFile && isComicImageExtension(it.extension) }
             .sortedWith(compareBy<File> { it.nameWithoutExtension.toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.name })
             .map { CacheImageEntry(it.name, it.absolutePath) }
     }
@@ -165,7 +170,7 @@ fun listComicImageEntriesOrThrow(context: Context, directoryPath: String): List<
     cursor.use {
         while (it.moveToNext()) {
             val name = it.getString(1)
-            if (name.substringAfterLast('.', "").lowercase() in setOf("webp", "jpg", "jpeg", "png")) {
+            if (isComicImageExtension(name.substringAfterLast('.', ""))) {
                 val uri = DocumentsContract.buildDocumentUriUsingTree(parent, it.getString(0)).toString()
                 result += CacheImageEntry(name, uri)
             }
@@ -210,7 +215,7 @@ fun writeDocumentComicCacheConfig(
     context: Context,
     comic: DownloadComic,
     chapters: List<DownloadComic>,
-    gson: Gson = Gson(),
+    gson: Gson = cacheConfigGson,
 ) {
     val rootPath = getComicDownloadRootPath(context, comic)
     val coverPath = getComicCoverDownloadPath(context, comic)
@@ -223,7 +228,7 @@ fun writeDocumentComicCacheConfigAtPath(
     chapters: List<DownloadComic>,
     rootPath: String,
     coverPath: String,
-    gson: Gson = Gson(),
+    gson: Gson = cacheConfigGson,
 ) {
     val config = buildComicCacheConfig(comic, chapters, rootPath, coverPath) { path ->
         listComicImageEntries(context, path).map(CacheImageEntry::name)

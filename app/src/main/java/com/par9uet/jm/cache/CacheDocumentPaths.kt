@@ -1,22 +1,12 @@
 package com.par9uet.jm.cache
 
 import android.content.Context
-import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import com.par9uet.jm.database.model.DownloadComic
 import java.io.File
 
 fun isDocumentCachePath(path: String): Boolean = path.startsWith("content://")
-
-fun getTreeUriForCachePath(path: String): Uri? = runCatching {
-    if (!isDocumentCachePath(path)) return@runCatching null
-    val uri = path.toUri()
-    DocumentsContract.buildTreeDocumentUri(
-        uri.authority ?: return@runCatching null,
-        DocumentsContract.getTreeDocumentId(uri),
-    )
-}.getOrNull()
 
 fun getComicDownloadRootPath(context: Context, comic: DownloadComic): String {
     val treeUri = getDownloadTreeUri(context)
