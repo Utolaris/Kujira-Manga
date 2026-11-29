@@ -51,10 +51,15 @@ data class DohLatencyResult(
  * The DoH bootstrap client deliberately uses system DNS (or a fixed bootstrap IP)
  * so resolving the DNS server never recurses into this resolver.
  */
-class DohManager(
+class DohManager internal constructor(
     private val dohPrefs: DohPreferences,
     private val dohEditor: DohPreferencesEditor,
+    private val createResolver: (DohServer, Boolean, Boolean, SecureRandom) -> DohResolver,
 ) : Dns {
+    constructor(
+        dohPrefs: DohPreferences,
+        dohEditor: DohPreferencesEditor,
+    ) : this(dohPrefs, dohEditor, ::DohResolver)
     private val random = SecureRandom()
     private val _status = MutableStateFlow(DohRuntimeStatus())
     val status = _status.asStateFlow()
@@ -219,11 +224,11 @@ class DohManager(
         val previousResolver = resolver
         resolver = if (sessionEnabled && setting.enabled) {
             runCatching {
-                DohResolver(
-                    server = setting.toDohServer(),
-                    preferIpv6 = setting.preferIpv6,
-                    useDeviceCertificates = setting.useDeviceCertificates,
-                    random = random,
+                createResolver(
+                    setting.toDohServer(),
+                    setting.preferIpv6,
+                    setting.useDeviceCertificates,
+                    random,
                 )
             }.onFailure { error ->
                 resolverFailure = error.message ?: "DoH 解析器初始化失败"
@@ -256,7 +261,7 @@ class DohManager(
     }
 }
 
-private class DohResolver(
+internal class DohResolver(
     val server: DohServer,
     private val preferIpv6: Boolean,
     useDeviceCertificates: Boolean,

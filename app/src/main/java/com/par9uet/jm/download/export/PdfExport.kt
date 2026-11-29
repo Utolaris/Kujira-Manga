@@ -8,12 +8,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import com.par9uet.jm.cache.*
 import com.par9uet.jm.reader.atom.DeviceLocalChapterFiles
-import com.par9uet.jm.cache.getDownloadDir
-import com.par9uet.jm.cache.listComicImageFiles
 import com.par9uet.jm.database.model.DownloadComic
 import java.io.File
-import java.io.FileOutputStream
-import java.util.zip.ZipInputStream
 
 data class CachedComicInfo(
     val imageCount: Int,

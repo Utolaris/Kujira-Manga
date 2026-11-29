@@ -33,9 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Rect
 import com.par9uet.jm.ui.interaction.coverSourceBounds
 import com.par9uet.jm.ui.models.LocalCoverNavigator
 import com.par9uet.jm.data.models.Comic

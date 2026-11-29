@@ -12,7 +12,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.geometry.Rect
 import com.par9uet.jm.ui.interaction.coverSourceBounds
 import com.par9uet.jm.ui.interaction.CoverSourceBounds
 import com.par9uet.jm.ui.models.LocalCoverNavigator

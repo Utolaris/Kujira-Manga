@@ -78,7 +78,6 @@ import androidx.compose.ui.unit.dp
 import com.par9uet.jm.data.models.COLOR_PALETTE_PRESET_DEFAULT
 import com.par9uet.jm.data.models.COLOR_PALETTE_PRESET_MONET
 import com.par9uet.jm.ui.theme.ColorPreset
-import com.par9uet.jm.ui.theme.toColorOrNull
 import com.par9uet.jm.ui.theme.colorPresets
 import com.par9uet.jm.ui.components.SelectDialog
 import com.par9uet.jm.ui.components.SelectOption

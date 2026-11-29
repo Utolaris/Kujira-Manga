@@ -15,10 +15,6 @@ import com.par9uet.jm.ui.models.LocalTabletLayoutPromptPending
  */
 internal val TabletLayoutMinWidth = 700.dp
 
-/** 竖屏/窄分屏采用完整阅读列，只有足够宽的横向窗口使用固定封面双栏。 */
-internal fun useTabletDetailColumns(tabletEnabled: Boolean, width: Dp, height: Dp): Boolean =
-    tabletEnabled && width >= TabletLayoutMinWidth && width > height
-
 /** [width] 是封面所在的阅读列宽度（平板上是居中阅读列，手机上即窗口宽度）。 */
 internal fun compactDetailCoverWidth(tabletEnabled: Boolean, width: Dp): Dp =
     if (tabletEnabled) minOf(240.dp, (width - 46.dp).coerceAtLeast(0.dp) * .36f) else 180.dp

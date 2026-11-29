@@ -44,18 +44,19 @@ class SettingsViewModelTest {
         val job = scope.launch { vm.uiState.collect { collected.set(it) } }
         scheduler.runCurrent()
         job.cancel()
-        return collected.get() ?: SettingsUiState()
+        return requireNotNull(collected.get()) { "SettingsViewModel.uiState did not emit" }
     }
-
 
     private class InMemoryPersistence : LocalSettingPersistence {
         var stored: LocalSetting? = null
+        var persistCalls = 0
         override fun load() = stored?.let { LocalSettingLoadResult.Success(it) }
-        ?: LocalSettingLoadResult.Missing
+            ?: LocalSettingLoadResult.Missing
         override fun persist(localSetting: LocalSetting): StorageWriteResult {
-        stored = localSetting
-        return StorageWriteResult.Success
-    }
+            persistCalls++
+            stored = localSetting
+            return StorageWriteResult.Success
+        }
     }
 
     private class FakeLocalModeSettings : LocalModeSettings {
@@ -158,9 +159,11 @@ class SettingsViewModelTest {
         scheduler.runCurrent()
         val state = subscribedValue(vm)
         assertEquals(2, state.gridColumns.home)
+        assertEquals(3, state.gridColumns.collect)
+        assertEquals(4, state.gridColumns.download)
+        assertEquals(5, state.gridColumns.history)
         assertEquals(6, state.gridColumns.search)
-        // Single persisted snapshot == single state transition.
-        org.junit.Assert.assertEquals(1, persistence.stored?.homeGridColumns?.let { listOf(it).size } ?: 0)
+        assertEquals(1, persistence.persistCalls)
     }
 
 

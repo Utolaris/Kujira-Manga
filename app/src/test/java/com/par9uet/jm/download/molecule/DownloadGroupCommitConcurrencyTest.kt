@@ -180,7 +180,7 @@ class DownloadGroupCommitConcurrencyTest {
         }
         val content = operations(dao, storage)
 
-        runCatching { content.complete(tasks[0]) }
+        assertTrue(runCatching { content.complete(tasks[0]) }.isFailure)
         content.complete(tasks[1])
         // Chapter 1 retries after the transient write failure; by then chapter 2 is COMPLETE
         // in the DB, so the rewritten index must include it.

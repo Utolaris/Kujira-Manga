@@ -27,19 +27,19 @@ class DohManagerTest {
     fun `auto start remains off until explicitly enabled`() = runTest {
         val prefs = FakePreferences(DohSettingsState(enabled = true, autoStart = false))
         val editor = FakeEditor(prefs)
-        val manager = DohManager(prefs, editor)
+        val manager = DohManager(prefs, editor) { _, _, _, _ ->
+            throw IllegalStateException("TLS client unavailable in unit test")
+        }
 
         manager.init()
         assertFalse(manager.status.value.active)
 
         manager.setEnabled(true)
         assertEquals(true, editor.enabled)
+        assertFalse(manager.status.value.active)
 
-        // Whether the TLS client can be initialized in this JVM, an enabled DoH session must
-        // never fall through to Dns.SYSTEM when the resolver is unavailable.
-        if (!manager.status.value.active) {
-            assertThrows(UnknownHostException::class.java) { manager.lookup("example.com") }
-        }
+        // An enabled DoH session must never fall through to Dns.SYSTEM when the resolver is unavailable.
+        assertThrows(UnknownHostException::class.java) { manager.lookup("example.com") }
     }
 
     @Test
