@@ -4,18 +4,18 @@
 而不是为了分层机械增加文件数量。尚未迁移的代码应被明确列为例外，不能只改目录名称。
 
 > 本文描述**当前代码的真实状态**。与代码不符的措辞视为文档缺陷，应直接修正。
-> 统计口径：`app/src/main/java/com/par9uet/jm` 下 `*.kt`，`find | wc -l` 汇总。
-> 最近核对 **2026-11-27**（canary）：**449** 文件 / **56,674** 行。
-> 耦合表用 `uv run scripts/check-coupling.py` 复现（细分口径，见脚本头）。
+> 统计口径：`app/src/main/java/com/par9uet/jm` 下 `*.kt`。
+> 最近核对 **2026-11-29**（`arch/entropy-reduction`）：**448** 文件 / **56,492** 行。
+> 耦合表与模块环门禁通过 `python3 scripts/check-coupling.py` / `--strict-cycles` 复现（同时扫描 `import` 与非注释 FQN 引用）。
 
 ## 层级
 
 | 层 | 职责 | 主要落点 |
 | --- | --- | --- |
 | L1 Entry | 只接收事件并交给 L2，不做业务判断 | `ui/screens`（`*Screen.kt`）、`ui/navigation`（含 `LocalMainNavController`）、`ui/components`（以参数与 `ui/models` 环境值为主，封面 loader/resolver 等单例由 Koin 默认值兜底）、`ui/interaction`（`rememberRestoringGridState` 等组合函数）、`MainActivity`、`App`（UI 组合根：提供环境值）、`worker/DownloadComicWorker`、`worker/CacheMigrationWorker`；平板布局 CompositionLocal 定义在 `ui/models/TabletLayout.kt`，由 `App` 调用的 `ui/screens/TabletLayout.kt` 的 `ProvideTabletLayout` 注入 |
-| L2 Coordinator | 集中保存流程顺序、分支和跨边界协调 | `ui/viewModel`（**22** 个）、`reader/ReaderImagePipeline`、`reader/coordinator`、`download/coordinator`（含 `DownloadManager`）、`cache/migration` 的协调器与通知适配、`favorites/sync`、`favorites/presentation/FavoritesViewModel`、`session`（`UserManager`、`UserRepository`、`AuthenticatedRequestExecutor`、`SessionReadinessHolder`）、`startup`（启动任务与冷启动额度检查）、`notification/NotificationUnreadCoordinator` |
-| L3 Molecule | 组合多个原子能力，完成一个完整业务动作 | `reader/molecule`、`download/molecule`（含 `DownloadLibraryQueries`）、`cache/molecule`（共享缓存清理）、`cache/migration` 的操作端口与实现、`favorites/usecase`、`backup/BackupRestoreOperations`、`download/export/DownloadExportOperations`、`repository/impl`、`dinner/DinnerRepository`、`notification/NotificationRepository` |
-| L4 Atom | 每个原子只负责一个底层契约 | `database`、`storage`、`retrofit`、`data`、`network`（含内置 API 客户端与文章请求）、`image`、`coil`、`cache/atom`、`cache/CacheBudget`、`reader/atom`、`download/atom`、`download/export/PdfExport`、`favorites/data`（含 `FavoriteStore`）、`update`（含 `AppUpdateDownloadManager`）、`contentfilter`、`launcher`、`utils` |
+| L2 Coordinator | 集中保存流程顺序、分支和跨边界协调 | `ui/viewModel`（**23** 个文件）、`reader/ReaderImagePipeline`、`reader/coordinator`、`download/coordinator`（含 `DownloadManager`）、`cache/migration` 的协调器与通知适配、`favorites/sync`、`favorites/presentation/FavoritesViewModel`、`session`（`UserManager`、`UserRepository`、`AuthenticatedRequestExecutor`、`SessionReadinessHolder`）、`startup`（启动任务与冷启动额度检查）、`notification/NotificationUnreadCoordinator` |
+| L3 Molecule | 组合多个原子能力，完成一个完整业务动作 | `reader/molecule`、`download/molecule`（含 `DownloadLibraryQueries`）、`cache/CacheCleanupOperations`（共享缓存清理）、`cache/migration` 的操作端口与实现、`favorites/usecase`、`backup/BackupRestoreOperations`、`download/export/DownloadExportOperations`、`repository/impl`、`dinner/DinnerRepository`、`notification/NotificationRepository` |
+| L4 Atom | 每个原子只负责一个底层契约 | `database`、`storage`、`retrofit`、`data`、`network`（含内置 API 客户端与文章请求）、`image`、`coil`、`cache/CacheFiles`、`cache/CacheBudget`、`reader/atom`、`download/atom`、`download/export/PdfExport`、`favorites/data`（含 `FavoriteStore`）、`update`（含 `AppUpdateDownloadManager`）、`contentfilter`、`launcher`、`utils` |
 | Shared Contract | 不含行为的稳定 DTO，可被各层依赖 | `core/model`（`CommonUIState`、`User`、`RemoteSetting`、`SignInData`）、`core/network`（契约部分：`NetWorkResult` / `ResponseWrapper` / `AuthFailure` / `AuthenticatedSessionRequiredException` / `AuthAttemptOrigin` / `FormBodyNullParameter`）、`data/models`（`Comic` / `Comment` / `WeekData` / `ComicPage` / `CommentPage` / `ComicSearchPage` / `ComicPageList` / `ActionResult` / `HomeComicSwiperItem`；零出度）、`dinner/model`、`notification/model`、`favorites/model`（含同步进度和结果 DTO）、`reader/ReaderImageModels`、`download/model/DownloadLibraryModels` |
 
 依赖方向 `L1 -> L2 -> L3 -> L4`。L3 之间、L4 之间不得为方便横向调用；
@@ -31,7 +31,7 @@
 reader/                      L2 ReaderImagePipeline + coordinator/ molecule/ atom/
 download/                    L2 coordinator/、L3 molecule/、L4 atom/、export/（L3 操作 + L4 PDF）
 favorites/                   model/ 共享契约、presentation/ L2、sync/ L2、usecase/ L3、data/ L4
-cache/                       atom/ L4、molecule/ L3、CacheBudget L4、migration/ L2+L3，另有未归位的 L4
+cache/                       扁平组织（CacheFiles / CacheBudget / CacheCleanupOperations 等）+ migration/ L2+L3
 ui/                          screens/ 之外：components、glass、navigation、theme、models（纯数据 +
                              环境值）、interaction（组合函数）、pagingSource、viewModel
 session/ network/ storage/   L2 会话协调 / L4 网络设施 / L4 偏好与持久化
@@ -61,13 +61,13 @@ data/ repository/ retrofit/   历史命名保留
 | `core` | `ui.` |
 | `ui/components` | `storage.`、`repository.`、`database.`、`session.`、`cache.`、`download.`、`backup.`、`update.`、`network.`、`reader.`、`favorites.`、`ui.viewModel.` |
 | `ui/components`、`ui/glass` | `ui.screens.` |
-| `ui/screens`（整体） | `com.par9uet.jm.cache.`、`com.par9uet.jm.download.export.`；**`getKoin` / `koinInject`**——依赖只能来自 Feature ViewModel 或 App 组合根参数 |
+| `ui/screens`（整体） | `com.par9uet.jm.cache.`、`com.par9uet.jm.network.`、`com.par9uet.jm.storage.`、`com.par9uet.jm.download.export.`；**`getKoin` / `koinInject`**——依赖只能来自 Feature ViewModel 或 App 组合根参数 |
 | `ui/viewModel/ComicReadViewModel.kt` | `java.io.`、`java.util.zip.`、`database.`、`cache.` |
-| `ui/screens/CacheCleanupScreen.kt`、`DownloadComicDetailScreen.kt` | `java.io.`、`kotlinx.coroutines.`、`download.coordinator.DownloadManager`、`reader.ReaderImagePipeline`、`database.`、`download.export.*`、`cache.atom.` |
+| `ui/screens/CacheCleanupScreen.kt`、`DownloadComicDetailScreen.kt` | `java.io.`、`kotlinx.coroutines.`、`download.coordinator.DownloadManager`、`reader.ReaderImagePipeline`、`database.`、`download.export.*` |
 | `ui/screens/ComicDetailScreen.kt`、`readScreen/ComicReadScreen.kt` | `download.coordinator.DownloadManager` |
 | `ui/screens/ExtractCodeScreen.kt` | `repository.` |
 | `DohSettingScreen` / `AppLockSettingScreen` / `WelcomeScreen` / `CheckUpdateScreen` / `CheckUpdateInfoCards` / `BackupRestoreScreen` | `network.`、`storage.`、`session.UserManager`、`getKoin`；CheckUpdate/Backup 另禁 okhttp/gson/FileProvider/database/BackupManager/DownloadManager/AppUpdateDownloadManager |
-| `cache/atom` | `ui.`、`store.`、`reader.` |
+| `cache/CacheFiles.kt` | `ui.`、`store.`、`reader.` |
 | `data`（整体） | `repository.`、`session.`、`reader.` |
 | `retrofit`（整体） | `data.`、`store.`、`session.`、`network.`（**例外**：`network.applyAppHttpDefaults` / `applyHttpLogging` 等 OkHttp 工厂） |
 | `network`（整体） | `repository.`、`data.`、`session.`、`retrofit.` |
@@ -101,28 +101,29 @@ CompositionLocal、封面导航端口模型），不含业务判断，因此 `ui
 
 ## 耦合现状
 
-`uv run scripts/check-coupling.py`（**2026-11-27 / canary**）。
+`python3 scripts/check-coupling.py`（**2026-11-29 / `arch/entropy-reduction`**，含 FQN 扫描与 `--strict-cycles` 环门禁）。
 口径：模块 = 一二级包目录，**细分模块单列**（`core/model` 与 `core` 根目录分开、
-`reader/atom` 与 `reader` 根包分开）；Ce = import 到的模块数，Ca = 依赖它的模块数，
+`reader/atom` 与 `reader` 根包分开）；Ce = import 与 FQN 引用到的模块数，Ca = 依赖它的模块数，
 I = Ce/(Ce+Ca)。下表只保留决策相关行，完整列表以脚本输出为准。
 
 脚本按细分模块统计：`core` 和 `reader` 行只统计根目录文件，子目录另列。
 
 | 模块 | 文件 | 行数 | Ce | Ca | I | 判断 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `di` | 12 | 912 | 36 | 1 | 0.97 | 组合根，合法 |
-| `ui/screens` | 53 | 18,333 | 23 | 1 | 0.96 | 最大一块；直连已清零，见「表现层直连」 |
-| `ui/viewModel` | 22 | 4,538 | 32 | 3 | 0.91 | L2；扇出最高但多为契约与偏好 |
-| `ui/components` | 30 | 3,289 | 13 | 2 | 0.87 | 已收窄，无 L3/L4 领域依赖 |
-| `favorites/presentation` | 2 | 619 | 8 | 2 | 0.80 | L2（对 `ui.models` 的依赖见下） |
-| `favorites/data` | 14 | 1,302 | 10 | 3 | 0.77 | Room + 窄端口 |
+| `di` | 12 | 912 | 42 | 1 | 0.98 | 组合根，合法 |
+| `ui/screens` | 53 | 18,298 | 23 | 1 | 0.96 | 最大一块；`storage`/`network`/`cache` 直连已清零 |
+| `ui/viewModel` | 23 | 4,572 | 29 | 3 | 0.91 | L2；扇出最高但多为契约与偏好 |
+| `ui/components` | 30 | 3,288 | 13 | 3 | 0.81 | 已收窄，无 L3/L4 领域依赖 |
+| `favorites/presentation` | 2 | 619 | 9 | 2 | 0.82 | L2（对 `ui.models` 的依赖见下） |
+| `favorites/data` | 14 | 1,302 | 11 | 3 | 0.79 | Room + 窄端口 |
 | `reader`（**仅根包**） | 15 | 2,098 | 8 | 6 | 0.57 | 根包说明见「阅读器链路」 |
-| `network` | 20 | 2,215 | 6 | 12 | 0.33 | DoH / RemoteConfig / 内置客户端 |
-| `storage` | 17 | 2,479 | 5 | 16 | 0.24 | 偏好与持久化收口 |
-| `core`（**仅根目录**） | 6 | 279 | 2 | 21 | 0.09 | `BaseRepository`、`ToastManager`、`AppHaptics`（只依赖 Android 震动 API） |
-| `core/model` | 5 | 101 | 0 | 13 | 0.00 | 共享 DTO，**真正的零出度** |
-| `ui/models` | 6 | 202 | 1 | 7 | 0.12 | L1 纯数据 + 环境值，L2 仅引用其中的位置数据 |
-| `utils` | 14 | 839 | 1 | 28 | 0.03 | 稳定，不要动 |
+| `network` | 20 | 2,224 | 6 | 12 | 0.33 | DoH / RemoteConfig / 内置客户端 |
+| `storage` | 17 | 2,479 | 6 | 16 | 0.27 | 偏好与持久化收口 |
+| `cache`（**仅根目录**） | 10 | 908 | 3 | 12 | 0.20 | 扁平收口，`cache <-> cache/atom` 环已消除 |
+| `core`（**仅根目录**） | 6 | 279 | 3 | 20 | 0.13 | `BaseRepository`、`ToastManager`、`AppHaptics`（只依赖 Android 震动 API） |
+| `core/model` | 5 | 101 | 0 | 18 | 0.00 | 共享 DTO，**真正的零出度** |
+| `ui/models` | 6 | 202 | 1 | 9 | 0.10 | L1 纯数据 + 环境值，L2 仅引用其中的位置数据 |
+| `utils` | 14 | 839 | 2 | 28 | 0.07 | 稳定，不要动 |
 | `data`（= `data/models`） | 17 | 445 | 0 | 26 | 0.00 | 零出度契约，不要动（`data/comic` 另列） |
 
 `ui/screens` 中详情、设置、阅读与备份页面代码较多。这是可读性问题，不能仅凭行数判为跨层耦合。
@@ -225,7 +226,7 @@ Retrofit 子包引用根包的签名常量、解密函数；UI 子包互相引�
 1. 下载协调器直接用 DAO 与反馈适配器——进度与同组任务状态决定通知和终态分支，拆散反而更难读。
 2. 更新协调器直接用下载/安装端口，备份协调器直接用校验/提取能力——结果直接决定流程分支，
    不为它们加只做转发的用例层。
-3. 缓存迁移协调器经 `CacheMigrationDownloadGate` 协调下载；共享清理 `cache/molecule/CacheCleanupOperations`
+3. 缓存迁移协调器经 `CacheMigrationDownloadGate` 协调下载；共享清理 `cache/CacheCleanupOperations`
    经组合根注入封面/阅读清理与停下载回调，不 import Coil 或阅读/下载协调器。导出协调器直接调 PDF 文件端口。
    跨功能资源生命周期由显式端口交接，L4 不得反向调用。
 4. `RemoteConfigManager` 经 `network` 包内窄端口 `RemoteSettingFetch` 取数，
@@ -489,7 +490,7 @@ POST 结果不明时只重查状态，不自动重放。通知点击只设为已
 ### 交互动效
 
 首页、收藏及共用分页网格由 Compose 原生布局、拖动与默认惯性控制位置。
-生产网格停用 `SubpixelGridScroll`：不再额外逐卡片叠加绘制位移，也不在滚动前后读取锚点、
+生产网格已移除 `SubpixelGridScroll`：不再额外逐卡片叠加绘制位移，也不在滚动前后读取锚点、
 维护补偿 Snapshot 状态。滚动起步、惯性收尾与触边均沿同一套原生位移路径。
 首页与分页网格通过稳定读取函数传递滚动状态，只在远程/本地封面加载组件内读取。
 滚动起止不再更新网格宿主的布尔状态，也不使漫画卡片、标题与作者订阅滚动变化。
@@ -602,7 +603,7 @@ API 契约：`*DiskCacheMb/Bytes(totalMb)` 入参是**总额度**；
 扫描/清理失败写启动任务日志，不弹清理询问或阻塞首屏，也不在当前进程自动重试。
 用户放弃设置页的本次立即清理，不影响下次冷启动的超额检查。
 
-手动/自动清理共用 `cache/molecule/CacheCleanupOperations`，以同一个 Mutex 串行删除。
+手动/自动清理共用 `cache/CacheCleanupOperations`，以同一个 Mutex 串行删除。
 封面通过 `CoverImageLoaderHolder.clearDiskCache` 调 Coil 的日志协议，阅读缓存通过
 `ReaderImagePipeline.clearDiskCache` 管理文件代次，不直接删除两者的活跃目录。
 下载豁免开启时不触碰下载文件/任务；关闭时通过 `DownloadManager.clearDownloadedCache` 先停任务，
@@ -688,7 +689,7 @@ Reader 的 L3 不得依赖 UI 或 Worker，L4 不得反向依赖 L3。磁盘缓�
   在 IO 线程组合下载记录、已完成章节与 `reader/atom/LocalChapterFiles`
   （目录查找、自然排序、旧 ZIP 解压均在文件适配器内，ZIP 先解压到临时目录、成功后提交）。
   ViewModel 以请求代次隔离迟到结果。
-- `CacheCleanupViewModel` 持有扫描、额度档位、清理状态；`cache/atom/CacheFiles` 只管普通缓存目录。
+- `CacheCleanupViewModel` 持有扫描、额度档位、清理状态；`cache/CacheFiles` 只管普通缓存目录。
   阅读器目录必须走原缓存代次/租约协议，不能被「全部清理」绕过。
 - `DownloadExportViewModel` 持导出选择与统计请求代次；`download/export/DownloadExportOperations`
   负责文档授权、PDF 写入与文件统计。Screen 仅保留展示、导航、对话框和系统文件选择器。
