@@ -3,30 +3,18 @@ package com.par9uet.jm.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Api
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -34,13 +22,10 @@ import androidx.compose.material.icons.rounded.TabletMac
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
@@ -48,83 +33,33 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Lock
-import com.par9uet.jm.ui.components.MotionCard as Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.par9uet.jm.ui.components.MotionTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.par9uet.jm.data.models.APP_LANGUAGE_SIMPLIFIED
 import com.par9uet.jm.data.models.APP_LANGUAGE_TRADITIONAL
-import com.par9uet.jm.data.models.AVAILABLE_APIS
-import com.par9uet.jm.data.models.AVAILABLE_APP_LANGUAGES
 import com.par9uet.jm.data.models.LauncherDisguise
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.SettingsUiState
-import com.par9uet.jm.ui.components.DiscreteSettingSlider
 import com.par9uet.jm.ui.components.CommonScaffold
-import com.par9uet.jm.ui.components.SelectDialog
 import kotlinx.coroutines.launch
-import com.par9uet.jm.ui.components.SelectOption
 import com.par9uet.jm.ui.glass.GlassModal
 
-private sealed class SettingType {
-    object Api : SettingType()
-    object LauncherDisguise : SettingType()
-    object PrefetchCount : SettingType()
-    object ReadMode : SettingType()
-    object NotificationManagement : SettingType()
-    object AllGridColumns : SettingType()
-    object AppLanguage : SettingType()
-}
-
-private const val NOTIFICATION_ON_WITH_NAME = "on_with_name"
-private const val NOTIFICATION_ON_WITHOUT_NAME = "on_without_name"
-private const val NOTIFICATION_OFF = "off"
-
-private val appLanguageTextMap = mapOf(
+internal val appLanguageTextMap = mapOf(
     APP_LANGUAGE_SIMPLIFIED to "简体中文",
     APP_LANGUAGE_TRADITIONAL to "繁體中文",
 )
-
 private fun gridColumnsText(columns: Int): String =
     if (columns == 0) "\u81ea\u9002\u5e94" else "$columns \u5217"
-
-internal const val SETTINGS_PAGE_HORIZONTAL_PADDING_DP = 16
-private val settingsPageHorizontalPadding = SETTINGS_PAGE_HORIZONTAL_PADDING_DP.dp
-
-internal fun settingsDialogWidth(screenWidth: Dp): Dp =
-    (screenWidth - settingsPageHorizontalPadding * 2).coerceAtLeast(1.dp)
-
-@Composable
-internal fun Modifier.settingsDialogWidth(): Modifier {
-    val density = LocalDensity.current
-    val pageWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    return width(settingsDialogWidth(pageWidth))
-}
-
 @Composable
 fun LocalSettingScreen(
     settingsViewModel: com.par9uet.jm.ui.viewModel.SettingsViewModel = org.koin.compose.viewmodel.koinViewModel(),
@@ -247,7 +182,7 @@ fun LocalSettingScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                SettingsSection(title = "\u663e\u793a") {
+                LocalSettingsSection(title = "\u663e\u793a") {
                     SettingsNavigationRow(
                         icon = Icons.Rounded.Palette,
                         title = "\u8c03\u8272\u677f",
@@ -262,14 +197,14 @@ fun LocalSettingScreen(
                     SettingsNavigationRow(Icons.Rounded.Image, "\u56fe\u6807\u4f2a\u88c5", LauncherDisguise.fromId(ui.launcherDisguiseId).label) {
                         openSetting(SettingType.LauncherDisguise)
                     }
-                    SettingsSwitchRow(
+                    LocalSettingsSwitchRow(
                         icon = Icons.Rounded.TabletMac,
                         title = "\u5e73\u677f\u6a21\u5f0f",
                         value = ui.tabletLayoutEnabled == true,
                         onCheckedChange = settingsViewModel::setTabletLayoutEnabled
                     )
                     // null = 未显式设置：跟随平板布局开关（平板默认隐藏，手机默认显示）。
-                    SettingsSwitchRow(
+                    LocalSettingsSwitchRow(
                         icon = Icons.Rounded.Navigation,
                         title = "隐藏导航按钮",
                         value = ui.hideNavigationButtons ?: (ui.tabletLayoutEnabled == true),
@@ -292,14 +227,14 @@ fun LocalSettingScreen(
                 }
             }
             item {
-                SettingsSection(title = "内容过滤") {
+                LocalSettingsSection(title = "内容过滤") {
                     SettingsNavigationRow(Icons.Rounded.VisibilityOff, "评论过滤", "命中任意关键词即隐藏") {
                         mainNavController.navigate("commentFilter")
                     }
                 }
             }
             item {
-                SettingsSection(title = "\u9690\u79c1") {
+                LocalSettingsSection(title = "\u9690\u79c1") {
                     SettingsNavigationRow(
                         icon = Icons.Rounded.Lock,
                         title = "\u5e94\u7528\u9501",
@@ -307,7 +242,7 @@ fun LocalSettingScreen(
                     ) {
                         mainNavController.navigate("appLockSetting")
                     }
-                    SettingsSwitchRow(
+                    LocalSettingsSwitchRow(
                         icon = Icons.Rounded.ContentPaste,
                         title = "\u526a\u5207\u677f\u81ea\u52a8\u68c0\u6d4b",
                         value = ui.clipboardAutoDetectEnabled,
@@ -324,8 +259,8 @@ fun LocalSettingScreen(
                 }
             }
             item {
-                SettingsSection(title = "\u8fde\u63a5") {
-                    SettingsSwitchRow(
+                LocalSettingsSection(title = "\u8fde\u63a5") {
+                    LocalSettingsSwitchRow(
                         icon = Icons.Rounded.CloudOff,
                         title = "本地收藏模式",
                         value = isLocalMode,
@@ -335,7 +270,7 @@ fun LocalSettingScreen(
                         } else "收藏更改暂存在本机，退出模式时尝试同步",
                         valueMaxLines = 2,
                         onCheckedChange = { enabled ->
-                            if (isSyncingLocalFavorites) return@SettingsSwitchRow
+                            if (isSyncingLocalFavorites) return@LocalSettingsSwitchRow
                             if (!enabled) {
                                 showExitLocalModeConfirm = true
                             } else {
@@ -374,7 +309,7 @@ fun LocalSettingScreen(
                 }
             }
             item {
-                SettingsSection(title = "\u9605\u8bfb") {
+                LocalSettingsSection(title = "\u9605\u8bfb") {
                     SettingsNavigationRow(Icons.Rounded.Tune, "\u56fe\u7247\u9884\u52a0\u8f7d", prefetchText(ui.prefetchCount)) {
                         openSetting(SettingType.PrefetchCount)
                     }
@@ -384,14 +319,14 @@ fun LocalSettingScreen(
                 }
             }
             item {
-                SettingsSection(title = "\u901a\u77e5") {
+                LocalSettingsSection(title = "\u901a\u77e5") {
                     SettingsNavigationRow(Icons.Rounded.Notifications, "\u901a\u77e5\u7ba1\u7406", ui.notificationSummaryText()) {
                         openSetting(SettingType.NotificationManagement)
                     }
                 }
             }
             item {
-                SettingsSection(title = "\u5176\u4ed6") {
+                LocalSettingsSection(title = "\u5176\u4ed6") {
                     SettingsNavigationRow(Icons.Rounded.BugReport, "\u67e5\u770b\u65e5\u5fd7", "\u8c03\u8bd5\u548c\u9519\u8bef\u4fe1\u606f") {
                         mainNavController.navigate("logViewer")
                     }
@@ -407,336 +342,6 @@ fun LocalSettingScreen(
         }
     }
 }
-
-@Composable
-private fun SettingSelectDialogContent(
-    visible: Boolean,
-    settingType: SettingType,
-    ui: SettingsUiState,
-    settingsViewModel: com.par9uet.jm.ui.viewModel.SettingsViewModel,
-    onDismiss: () -> Unit
-) {
-    // 网格列数使用滑块设置，不走选项列表
-    if (settingType is SettingType.AllGridColumns) {
-        AllGridColumnSliderDialog(
-            visible = visible,
-            homeColumns = ui.gridColumns.home,
-            collectColumns = ui.gridColumns.collect,
-            downloadColumns = ui.gridColumns.download,
-            historyColumns = ui.gridColumns.history,
-            searchColumns = ui.gridColumns.search,
-            onConfirm = { home, collect, download, history, search ->
-                settingsViewModel.applyGridColumns(home, collect, download, history, search)
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        return
-    }
-    val apiSelectOptionList by remember(AVAILABLE_APIS) {
-        derivedStateOf { AVAILABLE_APIS.map { SelectOption(it.removePrefix("https://"), it) } }
-    }
-    val launcherDisguiseOptionList by remember {
-        derivedStateOf { LauncherDisguise.entries.map { SelectOption(it.label, it.id) } }
-    }
-    val prefetchCountOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u5173\u95ed", "0"),
-                SelectOption("\u4e00\u5f20", "1"),
-                SelectOption("\u4e24\u5f20", "2"),
-                SelectOption("\u4e09\u5f20", "3"),
-                SelectOption("\u56db\u5f20", "4"),
-                SelectOption("\u4e94\u5f20", "5"),
-                SelectOption("\u516d\u5f20", "6")
-            )
-        }
-    }
-    val appLanguageOptionList by remember {
-        derivedStateOf {
-            AVAILABLE_APP_LANGUAGES.map { SelectOption(appLanguageTextMap[it].orEmpty(), it) }
-        }
-    }
-    val readModeOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u6eda\u52a8", "scroll"),
-                SelectOption("\u7ffb\u9875", "page"),
-                SelectOption("\u70b9\u51fb", "tap")
-            )
-        }
-    }
-    val notificationOptionList by remember {
-        derivedStateOf {
-            listOf(
-                SelectOption("\u5f00\u542f\u5e76\u663e\u793a\u6f2b\u753b\u540d", NOTIFICATION_ON_WITH_NAME),
-                SelectOption("\u5f00\u542f\u4f46\u4e0d\u663e\u793a\u6f2b\u753b\u540d", NOTIFICATION_ON_WITHOUT_NAME),
-                SelectOption("\u5173\u95ed", NOTIFICATION_OFF)
-            )
-        }
-    }
-    SelectDialog(
-        visible = visible,
-        title = settingTitle(settingType),
-        value = settingValue(settingType, ui),
-        modifier = Modifier.settingsDialogWidth(),
-        selectOptionList = when (settingType) {
-            is SettingType.Api -> apiSelectOptionList
-            is SettingType.LauncherDisguise -> launcherDisguiseOptionList
-            is SettingType.PrefetchCount -> prefetchCountOptionList
-            is SettingType.ReadMode -> readModeOptionList
-            is SettingType.NotificationManagement -> notificationOptionList
-            is SettingType.AppLanguage -> appLanguageOptionList
-        },
-        onSelect = {
-            when (settingType) {
-                is SettingType.Api -> settingsViewModel.selectApi(it)
-                is SettingType.LauncherDisguise -> settingsViewModel.selectLauncherDisguise(it)
-                is SettingType.PrefetchCount -> settingsViewModel.setPrefetchCount(it.toIntOrNull() ?: 0)
-                is SettingType.ReadMode -> settingsViewModel.setReadMode(it)
-                is SettingType.NotificationManagement -> {
-                    settingsViewModel.applyNotificationSetting(
-                        show = it != NOTIFICATION_OFF,
-                        showName = it == NOTIFICATION_ON_WITH_NAME
-                    )
-                }
-                is SettingType.AppLanguage -> settingsViewModel.selectAppLanguage(it)
-            }
-            onDismiss()
-        },
-        onDismissRequest = onDismiss
-    )
-}
-
-@Composable
-internal fun AllGridColumnSliderDialog(
-    visible: Boolean,
-    homeColumns: Int,
-    collectColumns: Int,
-    downloadColumns: Int,
-    historyColumns: Int,
-    searchColumns: Int,
-    onConfirm: (Int, Int, Int, Int, Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val columnValues = (0..6).toList()
-    fun columnValue(value: Int) = value.coerceIn(0, 6).toFloat()
-    var home by remember { mutableFloatStateOf(columnValue(homeColumns)) }
-    var collect by remember { mutableFloatStateOf(columnValue(collectColumns)) }
-    var download by remember { mutableFloatStateOf(columnValue(downloadColumns)) }
-    var history by remember { mutableFloatStateOf(columnValue(historyColumns)) }
-    var search by remember { mutableFloatStateOf(columnValue(searchColumns)) }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            home = columnValue(homeColumns)
-            collect = columnValue(collectColumns)
-            download = columnValue(downloadColumns)
-            history = columnValue(historyColumns)
-            search = columnValue(searchColumns)
-        }
-    }
-
-    @Composable
-    fun SliderRow(
-        icon: ImageVector,
-        label: String,
-        value: Float,
-        onChange: (Float) -> Unit,
-    ) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
-                }
-                Text(
-                    text = if (value <= 0f) "自适应" else "${value.toInt()} 列",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            DiscreteSettingSlider(
-                labels = listOf("自适应", "1", "2", "3", "4", "5", "6"),
-                selectedIndex = columnValues.indexOf(value.toInt()).coerceAtLeast(0),
-                onSelected = { onChange(columnValues[it].toFloat()) },
-                description = "${label}网格列数",
-            )
-        }
-    }
-
-    val density = LocalDensity.current
-    val screenHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
-    // Native backdrops sit below the sharp toolbar overlay. Keep the modal clear of that chrome.
-    val topChrome = with(density) { WindowInsets.statusBars.getTop(this).toDp() } +
-        com.par9uet.jm.ui.glass.AppGlassTopBarDefaults.ContentHeight + 16.dp
-    val maxHeight = minOf(screenHeight * 0.85f, (screenHeight - topChrome * 2).coerceAtLeast(1.dp))
-    GlassModal(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        surfaceId = "settings-grid-columns-glass-modal",
-        modifier = Modifier.settingsDialogWidth().testTag("grid-columns-dialog"),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = maxHeight)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("网格列数", style = MaterialTheme.typography.titleLarge)
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "拖动滑块设置各页面每行显示的漫画数量，0 = 自适应\n如果启用了较高的列数可能导致设备卡顿。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                SliderRow(Icons.Rounded.Home, "首页", home) { home = it }
-                SliderRow(Icons.Rounded.Bookmarks, "收藏夹", collect) { collect = it }
-                SliderRow(Icons.Rounded.Download, "下载中心", download) { download = it }
-                SliderRow(Icons.Rounded.History, "历史记录", history) { history = it }
-                SliderRow(Icons.Rounded.Search, "搜索", search) { search = it }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
-                TextButton(onClick = {
-                    onConfirm(home.toInt(), collect.toInt(), download.toInt(), history.toInt(), search.toInt())
-                }) { Text("确定") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-        ) {
-            Column(content = content)
-        }
-    }
-}
-
-@Composable
-internal fun SettingsNavigationRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit
-) {
-    SettingsBaseRow(
-        icon = icon,
-        title = title,
-        value = value,
-        onClick = onClick,
-        trailingContent = {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    )
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    icon: ImageVector,
-    title: String,
-    value: Boolean,
-    enabled: Boolean = true,
-    valueText: String? = null,
-    valueMaxLines: Int = 1,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    SettingsBaseRow(
-        icon = icon,
-        title = title,
-        value = valueText ?: if (value) "\u5f00\u542f" else "\u5173\u95ed",
-        valueMaxLines = valueMaxLines,
-        onClick = { if (enabled) onCheckedChange(!value) },
-        trailingContent = {
-            Switch(
-                checked = value,
-                enabled = enabled,
-                onCheckedChange = onCheckedChange
-            )
-        }
-    )
-}
-
-@Composable
-private fun SettingsBaseRow(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    onClick: () -> Unit,
-    valueMaxLines: Int = 1,
-    trailingContent: @Composable () -> Unit
-) {
-    ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
-        leadingContent = {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        modifier = Modifier.size(22.dp),
-                        imageVector = icon,
-                        contentDescription = null
-                    )
-                }
-            }
-        },
-        headlineContent = { Text(text = title, style = MaterialTheme.typography.bodyLarge) },
-        supportingContent = {
-            Text(
-                text = value,
-                maxLines = valueMaxLines,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        },
-        trailingContent = trailingContent,
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    )
-}
-
 private fun prefetchText(value: Int): String {
     return when (value) {
         0 -> "\u5173\u95ed"
@@ -746,41 +351,11 @@ private fun prefetchText(value: Int): String {
         else -> "$value \u5f20"
     }
 }
-
 private fun readModeText(value: String): String {
     return when (value) {
         "scroll" -> "\u6eda\u52a8"
         "page" -> "\u7ffb\u9875"
         "tap" -> "\u70b9\u51fb"
         else -> "\u6eda\u52a8"
-    }
-}
-
-
-private fun settingTitle(type: SettingType): String {
-    return when (type) {
-        is SettingType.Api -> "\u7f51\u7edc\u63a8\u8350\u8282\u70b9"
-        is SettingType.LauncherDisguise -> "\u56fe\u6807\u4f2a\u88c5"
-        is SettingType.PrefetchCount -> "\u56fe\u7247\u9884\u52a0\u8f7d"
-        is SettingType.ReadMode -> "\u9605\u8bfb\u6a21\u5f0f"
-        is SettingType.NotificationManagement -> "\u901a\u77e5\u7ba1\u7406"
-        is SettingType.AllGridColumns -> "\u7f51\u683c\u5217\u6570"
-        is SettingType.AppLanguage -> "\u5185\u5bb9\u8bed\u8a00"
-    }
-}
-
-private fun settingValue(type: SettingType, ui: SettingsUiState): String {
-    return when (type) {
-        is SettingType.Api -> ui.apiEndpoint
-        is SettingType.LauncherDisguise -> LauncherDisguise.fromId(ui.launcherDisguiseId).id
-        is SettingType.PrefetchCount -> "${ui.prefetchCount}"
-        is SettingType.ReadMode -> ui.readMode
-        is SettingType.NotificationManagement -> when {
-            !ui.notification.show -> NOTIFICATION_OFF
-            ui.notification.showName -> NOTIFICATION_ON_WITH_NAME
-            else -> NOTIFICATION_ON_WITHOUT_NAME
-        }
-        is SettingType.AllGridColumns -> ""
-        is SettingType.AppLanguage -> ui.appLanguage
     }
 }
