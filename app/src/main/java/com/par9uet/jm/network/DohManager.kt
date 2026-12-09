@@ -14,18 +14,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.Inet4Address
 import java.net.Inet6Address
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * How long a replaced resolver stays alive so its in-flight lookups can finish. Roughly one DNS
@@ -54,12 +61,20 @@ data class DohLatencyResult(
 class DohManager internal constructor(
     private val dohPrefs: DohPreferences,
     private val dohEditor: DohPreferencesEditor,
-    private val createResolver: (DohServer, Boolean, Boolean, SecureRandom) -> DohResolver,
+    private val createResolver: (DohServer, Boolean, Boolean, Boolean, SecureRandom) -> DohResolver,
 ) : Dns {
     constructor(
         dohPrefs: DohPreferences,
         dohEditor: DohPreferencesEditor,
-    ) : this(dohPrefs, dohEditor, ::DohResolver)
+    ) : this(dohPrefs, dohEditor, { server, preferIpv6, useDeviceCertificates, allowFallback, random ->
+        DohResolver(
+            server = server,
+            preferIpv6 = preferIpv6,
+            useDeviceCertificates = useDeviceCertificates,
+            random = random,
+            allowFallback = allowFallback,
+        )
+    })
     private val random = SecureRandom()
     private val _status = MutableStateFlow(DohRuntimeStatus())
     val status = _status.asStateFlow()
@@ -110,8 +125,11 @@ class DohManager internal constructor(
 
     fun setAutoStart(enabled: Boolean): Boolean = dohEditor.persistAutoStart(enabled)
 
-    fun setAutoSelectFastest(enabled: Boolean): Boolean =
-        dohEditor.persistAutoSelectFastest(enabled)
+    fun setAutoSelectFastest(enabled: Boolean): Boolean {
+        if (!dohEditor.persistAutoSelectFastest(enabled)) return false
+        rebuildResolver()
+        return true
+    }
 
     /**
      * Probes built-in routes with at most two concurrent requests and selects the fastest response.
@@ -129,7 +147,7 @@ class DohManager internal constructor(
         if (!sessionEnabled || !setting.enabled) return null
 
         val probes = coroutineScope {
-            val permits = Semaphore(2)
+            val permits = Semaphore(4)
             builtinDohServers.map { server -> async { permits.withPermit { server to testServer(server) } } }.awaitAll()
         }
         val winner = probes
@@ -171,6 +189,11 @@ class DohManager internal constructor(
         publishStatus(lastError = "")
     }
 
+    fun onNetworkChanged() {
+        resolver?.onNetworkChanged()
+        publishStatus(lastError = "")
+    }
+
     suspend fun testServer(server: DohServer): DohLatencyResult = withContext(backgroundIoDispatcher()) {
         val startedAt = System.nanoTime()
         var testResolver: DohResolver? = null
@@ -181,6 +204,10 @@ class DohManager internal constructor(
                 preferIpv6 = setting.preferIpv6,
                 useDeviceCertificates = setting.useDeviceCertificates,
                 random = random,
+                connectTimeoutSeconds = 2,
+                readTimeoutSeconds = 3,
+                callTimeoutSeconds = 3,
+                allowFallback = false,
             )
             testResolver = resolver
             resolver.lookup("www.qq.com")
@@ -199,9 +226,6 @@ class DohManager internal constructor(
     suspend fun init() {
         val setting = dohPrefs.doh.value
         sessionEnabled = setting.enabled && setting.autoStart
-        // 首屏请求（内置分类、/promote 等）走不带 DoH 的内置客户端，因此这里通常是首次创建解析器；
-        // 若阅读器等路径已经先建好，ensureResolver 只在 key 变化时重建，不会关闭现有解析器、
-        // 打断正在恢复阅读的请求。
         ensureResolver()
     }
 
@@ -228,6 +252,7 @@ class DohManager internal constructor(
                     setting.toDohServer(),
                     setting.preferIpv6,
                     setting.useDeviceCertificates,
+                    setting.autoSelectFastest,
                     random,
                 )
             }.onFailure { error ->
@@ -265,7 +290,14 @@ internal class DohResolver(
     val server: DohServer,
     private val preferIpv6: Boolean,
     useDeviceCertificates: Boolean,
-    private val random: SecureRandom,
+    @Suppress("UNUSED_PARAMETER") random: SecureRandom,
+    connectTimeoutSeconds: Long = 4,
+    readTimeoutSeconds: Long = 5,
+    callTimeoutSeconds: Long = 8,
+    allowFallback: Boolean = true,
+    buildClient: (OkHttpClient.Builder) -> OkHttpClient = {
+        it.applyCertificateTrust(includeDeviceCertificates = useDeviceCertificates).build()
+    },
 ) : Dns {
     private data class CachedAddress(
         val addresses: List<InetAddress>,
@@ -273,25 +305,43 @@ internal class DohResolver(
     )
 
     private val cache = ConcurrentHashMap<String, CachedAddress>()
+    private val cacheLock = Any()
+    private val singleFlight = SingleFlightDohLookup<String, List<InetAddress>>()
+    private val networkGeneration = AtomicLong(0L)
     val cacheSize: Int get() = cache.size
 
+    private val candidateEndpoints: List<String> = if (allowFallback) {
+        buildDohCandidateEndpoints(server)
+    } else {
+        listOf(server.endpointUrl)
+    }
+
     private val bootstrapDns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> =
+        override fun lookup(hostname: String): List<InetAddress> {
             if (server.bootstrapHost != null && hostname.equals(server.bootstrapHost, ignoreCase = true)) {
-                server.bootstrapIps.map { InetAddress.getByName(it) }
-            } else {
-                Dns.SYSTEM.lookup(hostname).let { addresses ->
-                    if (preferIpv6) addresses else addresses.filterIsInstance<Inet4Address>()
-                }
+                return server.bootstrapIps.map { InetAddress.getByName(it) }
+            }
+            val builtinMatch = builtinDohServers.firstOrNull {
+                it.bootstrapHost != null && hostname.equals(it.bootstrapHost, ignoreCase = true)
+            }
+            if (builtinMatch != null) {
+                return builtinMatch.bootstrapIps.map { InetAddress.getByName(it) }
+            }
+            return Dns.SYSTEM.lookup(hostname).let { addresses ->
+                if (preferIpv6) addresses else addresses.filterIsInstance<Inet4Address>()
             }
         }
-    private val client = OkHttpClient.Builder()
-        .dns(bootstrapDns)
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .applyCertificateTrust(includeDeviceCertificates = useDeviceCertificates)
-        .build()
+    }
+    private val client = buildClient(
+        OkHttpClient.Builder()
+            .dns(bootstrapDns)
+            .connectionPool(ConnectionPool(4, 60, TimeUnit.SECONDS))
+            .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true),
+    )
 
     override fun lookup(hostname: String): List<InetAddress> {
         if (hostname.isIpLiteral()) {
@@ -303,27 +353,86 @@ internal class DohResolver(
         }
         val key = hostname.lowercase()
         val now = System.currentTimeMillis()
-        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.addresses }
-
-        // IPv6 is opt-in. When disabled, do not even query AAAA records so a device
-        // without IPv6 routing cannot fail before trying the usable IPv4 address.
-        val types = if (preferIpv6) {
-            listOf(DohPacketParser.TYPE_AAAA, DohPacketParser.TYPE_A)
-        } else {
-            listOf(DohPacketParser.TYPE_A)
+        val lookupGeneration = synchronized(cacheLock) {
+            cache[key]?.takeIf { it.expiresAt > now }?.let { return it.addresses }
+            networkGeneration.get()
         }
-        val records = types.flatMap { type -> resolve(hostname, type) }
-            .distinctBy { it.address.hostAddress }
+        val flightKey = "$lookupGeneration:$key"
+
+        return singleFlight.execute(flightKey) {
+            val freshNow = System.currentTimeMillis()
+            synchronized(cacheLock) {
+                if (networkGeneration.get() == lookupGeneration) {
+                    cache[key]?.takeIf { it.expiresAt > freshNow }?.let { return@execute it.addresses }
+                }
+            }
+            try {
+                val records = resolveFreshRecords(hostname)
+                val ttlSeconds = records.minOf { it.ttlSeconds }.coerceIn(20L, 24 * 60 * 60L)
+                val addresses = records.map { it.address }
+                synchronized(cacheLock) {
+                    if (networkGeneration.get() == lookupGeneration) {
+                        if (cache.size >= MAX_DOH_CACHE_ENTRIES) { evictExpiredOrOldest(freshNow) }
+                        cache[key] = CachedAddress(addresses, freshNow + ttlSeconds * 1000L)
+                    }
+                }
+                addresses
+            } catch (negative: DohAuthoritativeNegativeException) {
+                // NXDOMAIN 是明确否定应答，不得复用过期旧地址。
+                synchronized(cacheLock) { cache.remove(key) }
+                throw negative
+            } catch (error: Exception) {
+                val stale = synchronized(cacheLock) {
+                    if (networkGeneration.get() == lookupGeneration) cache[key] else null
+                }
+                if (stale != null && freshNow - stale.expiresAt in 0..DOH_STALE_GRACE_MILLIS) {
+                    stale.addresses
+                } else {
+                    throw error
+                }
+            }
+        }
+    }
+
+    private fun resolveFreshRecords(hostname: String): List<DohDnsRecord> {
+        val records = if (preferIpv6) {
+            val (aResult, aaaaResult) = resolveDualStackResults(
+                mergeWindowMillis = DOH_DUAL_STACK_MERGE_WINDOW_MILLIS,
+                fetchA = { runCatching { resolve(hostname, DohPacketParser.TYPE_A) } },
+                fetchAaaa = { runCatching { resolve(hostname, DohPacketParser.TYPE_AAAA) } },
+                executor = client.dispatcher.executorService,
+            )
+            mergeDualStackRecords(hostname, aResult, aaaaResult)
+        } else {
+            resolve(hostname, DohPacketParser.TYPE_A).distinctBy { it.address.hostAddress }
+        }
         if (records.isEmpty()) {
             throw UnknownHostException("DoH 未返回 $hostname 的地址")
         }
-        val ttlSeconds = records.minOf { it.ttlSeconds }.coerceIn(20L, 24 * 60 * 60L)
-        val addresses = records.map { it.address }
-        cache[key] = CachedAddress(addresses, now + ttlSeconds * 1000L)
-        return addresses
+        return records
     }
 
-    fun clearCache() = cache.clear()
+    private fun evictExpiredOrOldest(now: Long) {
+        cache.entries.removeIf { it.value.expiresAt <= now }
+        if (cache.size >= MAX_DOH_CACHE_ENTRIES) {
+            cache.entries.minByOrNull { it.value.expiresAt }?.key?.let { cache.remove(it) }
+        }
+    }
+
+    fun clearCache() {
+        synchronized(cacheLock) {
+            networkGeneration.incrementAndGet()
+            cache.clear()
+        }
+    }
+
+    fun onNetworkChanged() {
+        synchronized(cacheLock) {
+            networkGeneration.incrementAndGet()
+            cache.clear()
+        }
+        client.connectionPool.evictAll()
+    }
 
     fun close() {
         client.dispatcher.cancelAll()
@@ -334,20 +443,22 @@ internal class DohResolver(
     private fun resolve(hostname: String, type: Int): List<DohDnsRecord> {
         val query = createQuery(hostname, type)
         val encoded = Base64.encodeToString(query, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-        val endpoint = server.endpointUrl.toHttpUrlOrNull()
-            ?: throw UnknownHostException("DoH 地址无效")
-        val request = Request.Builder()
-            .url(endpoint.newBuilder().addQueryParameter("dns", encoded).build())
-            .header("Accept", "application/dns-message")
-            .header("User-Agent", "Kujira-Manga-DoH")
-            .get()
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw UnknownHostException("DoH 服务返回 HTTP ${response.code}")
+        return executeDohWithRetryAndFallback(candidateEndpoints) { endpointUrl ->
+            val endpoint = endpointUrl.toHttpUrlOrNull()
+                ?: throw UnknownHostException("DoH 地址无效")
+            val request = Request.Builder()
+                .url(endpoint.newBuilder().addQueryParameter("dns", encoded).build())
+                .header("Accept", "application/dns-message")
+                .header("User-Agent", "Kujira-Manga-DoH")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw UnknownHostException("DoH 服务返回 HTTP ${response.code}")
+                }
+                val bytes = response.body.bytes()
+                DohPacketParser.parse(bytes, type)
             }
-            val bytes = response.body.bytes()
-            return DohPacketParser.parse(bytes, type)
         }
     }
 
@@ -357,8 +468,8 @@ internal class DohResolver(
             throw UnknownHostException("域名格式无效：$hostname")
         }
         return ByteArrayOutputStream().apply {
-            val id = random.nextInt(0x10000)
-            writeU16(id)
+            // RFC 8484 §4.1 recommends ID = 0 for DoH GET queries to maximize HTTP caching.
+            writeU16(0)
             writeU16(0x0100) // Recursion desired.
             writeU16(1)
             writeU16(0)
@@ -388,15 +499,167 @@ private fun com.par9uet.jm.storage.DohSettingsState.toDohServer(): DohServer = r
     customUrl = customServerUrl,
 )
 
+internal fun mergeDualStackRecords(
+    hostname: String,
+    aResult: Result<List<DohDnsRecord>>,
+    aaaaResult: Result<List<DohDnsRecord>>,
+): List<DohDnsRecord> {
+    val merged = (aaaaResult.getOrDefault(emptyList()) + aResult.getOrDefault(emptyList()))
+        .distinctBy { it.address.hostAddress }
+    if (merged.isEmpty()) {
+        val aError = aResult.exceptionOrNull()
+        val aaaaError = aaaaResult.exceptionOrNull()
+        // 两族均无可用地址时优先保留明确的 NXDOMAIN 否定应答，防止外层退化为复用过期旧地址。
+        val authoritativeNegative = (aError as? DohAuthoritativeNegativeException)
+            ?: (aaaaError as? DohAuthoritativeNegativeException)
+        if (authoritativeNegative != null) throw authoritativeNegative
+        val cause = aError ?: aaaaError
+        if (cause is UnknownHostException) throw cause
+        throw UnknownHostException(cause?.message ?: "DoH 未返回 $hostname 的地址")
+    }
+    return merged
+}
+
 internal fun com.par9uet.jm.storage.DohSettingsState.resolverKey(sessionEnabled: Boolean): String = listOf(
     enabled,
     sessionEnabled,
+    autoSelectFastest,
     serverId,
     customServerName,
     customServerUrl,
     useDeviceCertificates,
     preferIpv6,
 ).joinToString("|")
+
+/**
+ * Built-in DoH servers get one alternate built-in endpoint as fallback (never system DNS);
+ * custom DoH servers stay strictly on the user-configured endpoint.
+ */
+internal fun buildDohCandidateEndpoints(server: DohServer): List<String> {
+    if (server.id == DOH_SERVER_CUSTOM) return listOf(server.endpointUrl)
+    return buildList {
+        add(server.endpointUrl)
+        builtinDohServers
+            .map { it.endpointUrl }
+            .firstOrNull { !it.equals(server.endpointUrl, ignoreCase = true) }
+            ?.let(::add)
+    }
+}
+
+/**
+ * Retries the primary DoH endpoint once on fast transient I/O failure when budget remains, then
+ * tries any fallback built-in DoH endpoints within [totalBudgetMillis] before throwing [UnknownHostException].
+ */
+internal fun <T> executeDohWithRetryAndFallback(
+    endpoints: List<String>,
+    totalBudgetMillis: Long = DOH_TOTAL_BUDGET_MILLIS,
+    clockMillis: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+    execute: (String) -> T,
+): T {
+    require(endpoints.isNotEmpty()) { "DoH endpoints must not be empty" }
+    val budgetMs = totalBudgetMillis.coerceAtLeast(1L)
+    val deadlineMs = clockMillis() + budgetMs
+    var lastError: Throwable? = null
+    for ((index, endpoint) in endpoints.withIndex()) {
+        val maxAttempts = if (index == 0) 2 else 1
+        for (attempt in 0 until maxAttempts) {
+            val remainingMs = deadlineMs - clockMillis()
+            if (remainingMs <= 0L) {
+                break
+            }
+            // 主端点第一次就耗时过半且存在备用节点时，直接切到备用节点，避免在慢主端点上二次阻塞。
+            if (index == 0 && attempt > 0 && endpoints.size > 1 && remainingMs < budgetMs / 2) {
+                break
+            }
+            try {
+                return execute(endpoint)
+            } catch (negative: DohAuthoritativeNegativeException) {
+                // 域名不存在属于明确否定应答，不再重试也不切换其他 DoH 服务商。
+                throw negative
+            } catch (error: IOException) {
+                lastError = error
+            }
+        }
+        if (clockMillis() >= deadlineMs) break
+    }
+    val cause = lastError
+    if (cause is UnknownHostException) throw cause
+    throw UnknownHostException(cause?.message ?: "DoH 解析失败")
+}
+
+internal fun <T> resolveDualStackResults(
+    mergeWindowMillis: Long = DOH_DUAL_STACK_MERGE_WINDOW_MILLIS,
+    fetchA: () -> Result<List<T>>,
+    fetchAaaa: () -> Result<List<T>>,
+    executor: Executor,
+): Pair<Result<List<T>>, Result<List<T>>> {
+    val aFuture = CompletableFuture.supplyAsync({ fetchA() }, executor)
+    val aaaaFuture = CompletableFuture.supplyAsync({ fetchAaaa() }, executor)
+    CompletableFuture.anyOf(aFuture, aaaaFuture).get()
+
+    fun awaitOther(
+        firstResult: Result<List<T>>,
+        otherFuture: CompletableFuture<Result<List<T>>>,
+    ): Result<List<T>> {
+        val hasUsableRecords = firstResult.getOrNull()?.isNotEmpty() == true
+        return if (hasUsableRecords && mergeWindowMillis > 0L) {
+            try {
+                otherFuture.get(mergeWindowMillis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                Result.failure(SocketTimeoutException("DoH dual-stack merge window elapsed"))
+            }
+        } else if (hasUsableRecords) {
+            otherFuture.getNow(Result.failure(SocketTimeoutException("DoH dual-stack merge window elapsed")))
+        } else {
+            otherFuture.get()
+        }
+    }
+
+    return if (aFuture.isDone) {
+        val a = aFuture.get()
+        val aaaa = awaitOther(a, aaaaFuture)
+        a to aaaa
+    } else {
+        val aaaa = aaaaFuture.get()
+        val a = awaitOther(aaaa, aFuture)
+        a to aaaa
+    }
+}
+
+private const val MAX_DOH_CACHE_ENTRIES = 256
+private const val DOH_STALE_GRACE_MILLIS = 10L * 60L * 1_000L
+private const val DOH_TOTAL_BUDGET_MILLIS = 6_000L
+private const val DOH_DUAL_STACK_MERGE_WINDOW_MILLIS = 200L
+
+/**
+ * Coalesces concurrent lookups for the same hostname into one in-flight DoH request so bursts
+ * (e.g., dense cover grids) do not trigger redundant DoH queries or rate limiting.
+ */
+internal class SingleFlightDohLookup<K : Any, V> {
+    private val inFlight = ConcurrentHashMap<K, CompletableFuture<V>>()
+
+    fun execute(key: K, block: () -> V): V {
+        val created = CompletableFuture<V>()
+        val existing = inFlight.putIfAbsent(key, created)
+        if (existing != null) {
+            return try {
+                existing.get()
+            } catch (error: java.util.concurrent.ExecutionException) {
+                throw error.cause ?: error
+            }
+        }
+        return try {
+            val value = block()
+            created.complete(value)
+            value
+        } catch (error: Throwable) {
+            created.completeExceptionally(error)
+            throw error
+        } finally {
+            inFlight.remove(key, created)
+        }
+    }
+}
 
 private fun String.isIpLiteral(): Boolean =
     matches(Regex("^\\d{1,3}(?:\\.\\d{1,3}){3}$")) || contains(':')

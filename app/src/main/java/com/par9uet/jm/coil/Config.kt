@@ -19,7 +19,6 @@ import okhttp3.OkHttpClient
 private val cdnHeaderInterceptor = Interceptor { chain ->
     val request = chain.request().newBuilder()
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
-        .header("Referer", "https://18comic.vip")
         .build()
     chain.proceed(request)
 }
@@ -63,6 +62,9 @@ fun createAsyncImageLoader(
                     callSeconds = 40,
                 )
                 .addInterceptor(cdnHeaderInterceptor)
+                .addInterceptor(validateJmImageResponse)
+                .addNetworkInterceptor(restrictCommentEmojiRedirects)
+                .addNetworkInterceptor(validateJmImageResponse)
                 .dispatcher(coverDispatcher)
                 .build()
         }

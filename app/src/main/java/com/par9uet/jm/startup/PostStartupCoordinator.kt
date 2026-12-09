@@ -44,22 +44,32 @@ class PostStartupCoordinator(
                                 val localMode = koin.get<com.par9uet.jm.session.LocalModeGate>()
                                 if (localMode.isLocalMode) return@runAuthenticatedStartupTasks
                                 // 收藏同步只在用户进入收藏页时发起（FavoritesIntent.Entered），冷启动不预取。
+                                val settingManager = koin.get<LocalSettingManager>()
                                 userManager.verifyStoredLogin()
+                                // 自动签到属于低优后台动作，冷启动首屏封面解码或用户立即滑动时先避让。
+                                foregroundWork.awaitIdleIfBusy()
                                 userManager.autoSignInIfNeeded(
-                                    enabled = koin.get<LocalSettingManager>().currentAutoSignInEnabled(),
+                                    enabled = settingManager.currentAutoSignInEnabled(),
                                     toastManager = koin.get<ToastManager>(),
+                                    alreadySignedToday = { accountId, todayKey ->
+                                        settingManager.lastAutoSignInDate(accountId) == todayKey
+                                    },
+                                    onSignedToday = { accountId, todayKey ->
+                                        settingManager.markAutoSignInDate(accountId, todayKey)
+                                    },
                                 )
                             },
                         )
                     }
                 },
                 local = {
-                    // Local restoration shares one lane instead of opening multiple disk/parse jobs.
-                    task("搜索历史") { koin.get<HistorySearchManager>().load() }
-                    task("阅读历史") { koin.get<ReadHistoryManager>().load() }
-                    task("本地浏览历史") { koin.get<com.par9uet.jm.storage.LocalBrowseHistoryManager>().load() }
-                    task("桌面图标入口") { koin.get<LocalSettingManager>().applyLauncherDisguiseIfNeeded() }
-                    task("通知渠道") { ensureAppNotificationChannels(koin.get()) }
+                    // Local restoration shares one lane and yields whenever cached-home covers
+                    // or scrolling are active so cold-start fling stays free of disk/IPC contention.
+                    yieldIfBusyTask("搜索历史") { koin.get<HistorySearchManager>().load() }
+                    yieldIfBusyTask("阅读历史") { koin.get<ReadHistoryManager>().load() }
+                    yieldIfBusyTask("本地浏览历史") { koin.get<com.par9uet.jm.storage.LocalBrowseHistoryManager>().load() }
+                    yieldIfBusyTask("桌面图标入口") { koin.get<LocalSettingManager>().applyLauncherDisguiseIfNeeded() }
+                    yieldIfBusyTask("通知渠道") { ensureAppNotificationChannels(koin.get()) }
                 },
                 awaitContent = {
                     koin.get<StartupHomeLoad>().awaitIdle()
@@ -68,15 +78,22 @@ class PostStartupCoordinator(
                 },
                 maintenance = {
                     // 解析器探测、更新检查与缓存扫描都排在首屏内容之后，不与首批浏览争抢网络/磁盘。
-                    idleTask("DoH 自动选线") { koin.get<DohManager>().autoSelectFastest() }
-                    idleTask("自动检查更新") { koin.get<com.par9uet.jm.update.AutoUpdateChecker>().checkOnce() }
-                    idleTask("缓存额度检查") { koin.get<StartupCacheCleanup>().checkOnce() }
+                    // 先等待一次完整静默窗口，后续任务若前台再度忙碌（如用户再次滑动）则立即避让。
+                    foregroundWork.awaitIdle()
+                    yieldIfBusyTask("DoH 自动选线") { koin.get<DohManager>().autoSelectFastest() }
+                    yieldIfBusyTask("自动检查更新") { koin.get<com.par9uet.jm.update.AutoUpdateChecker>().checkOnce() }
+                    yieldIfBusyTask("缓存额度检查") { koin.get<StartupCacheCleanup>().checkOnce() }
                 },
                 unread = {
                     idleTask("未读通知检查") { koin.get<com.par9uet.jm.notification.NotificationUnreadCoordinator>().checkOnce() }
                 },
             )
         }
+    }
+
+    private suspend fun yieldIfBusyTask(name: String, block: suspend () -> Unit) {
+        foregroundWork.awaitIdleIfBusy()
+        task(name, block)
     }
 
     private suspend fun idleTask(name: String, block: suspend () -> Unit) {

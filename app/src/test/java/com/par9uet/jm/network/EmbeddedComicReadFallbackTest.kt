@@ -181,6 +181,51 @@ class EmbeddedComicReadFallbackTest {
         assertEquals(false, routing.hasPreferredFor("www.cdnutc.cc"))
     }
 
+    @Test
+    fun `IdempotentReadRetryInterceptor retries GET but never replays non-idempotent POST writes`() {
+        val postAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val postClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor(IdempotentReadRetryInterceptor(maxRetries = 3))
+            .addInterceptor {
+                postAttempts.incrementAndGet()
+                // Simulate server committed favorite toggle but response was lost on the wire.
+                throw java.io.IOException("connection reset after server commit")
+            }
+            .build()
+        val postReq = okhttp3.Request.Builder()
+            .url("https://example.com/favorite")
+            .post(okhttp3.RequestBody.create(null, "aid=1"))
+            .build()
+        try {
+            postClient.newCall(postReq).execute()
+            org.junit.Assert.fail("Expected IOException")
+        } catch (_: java.io.IOException) {
+            // expected
+        }
+        assertEquals(1, postAttempts.get())
+
+        val getAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val getClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor(IdempotentReadRetryInterceptor(maxRetries = 3))
+            .addInterceptor { chain ->
+                val n = getAttempts.incrementAndGet()
+                if (n < 3) throw java.io.IOException("transient read error")
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(okhttp3.ResponseBody.create(null, "ok"))
+                    .build()
+            }
+            .build()
+        val getReq = okhttp3.Request.Builder().url("https://example.com/album").get().build()
+        getClient.newCall(getReq).execute().use { response ->
+            assertEquals(200, response.code)
+        }
+        assertEquals(3, getAttempts.get())
+    }
+
     private fun encryptAesEcb(plain: String, timestamp: String, secret: String): String {
         val md5 = MessageDigest.getInstance("MD5")
             .digest((timestamp + secret).toByteArray(StandardCharsets.UTF_8))

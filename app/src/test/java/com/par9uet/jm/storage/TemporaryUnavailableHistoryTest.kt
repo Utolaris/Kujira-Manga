@@ -248,4 +248,20 @@ class TemporaryUnavailableHistoryTest {
         com.par9uet.jm.network.persistEmbeddedResponseCookies(storage, received)
         assertEquals(1, writes.size)
     }
+
+    @Test
+    fun `existingHistoryKeyForChapter resolves parent series or direct single entry without creating unknown keys`() {
+        val store = FakeReadHistoryStore()
+        store.seed(
+            mapOf(
+                100 to ComicReadHistory(lastChapterId = 102, readChapterIds = listOf(101, 102)),
+                200 to ComicReadHistory(lastChapterId = 200, readChapterIds = listOf(200)),
+            ),
+        )
+        val manager = ReadHistoryManager(store, testScope())
+
+        assertEquals(100, manager.existingHistoryKeyForChapter(102))
+        assertEquals(200, manager.existingHistoryKeyForChapter(200))
+        assertEquals(null, manager.existingHistoryKeyForChapter(999))
+    }
 }

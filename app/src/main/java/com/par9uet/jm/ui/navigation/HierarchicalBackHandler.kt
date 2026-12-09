@@ -5,12 +5,8 @@ import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CancellationException
 
 /**
- * 页内返回拦截，与 [NavigationMotion] 同一套手势语言。
- *
- * 普通 `BackHandler` 在侧滑进行中不消费 back progress，系统会套用
- * 「屏幕中部缩小淡出」的预测性返回窗口动画，看起来像整页在消失。
- * 这里用 [PredictiveBackHandler] 吃掉 progress：手势过程中页面保持完整，
- * 松手完成后再执行 [onBack]（popBackStack / 退出页内模式 / 关弹窗）。
+ * 清单全局关闭预测性返回。AndroidX 仍会派发普通返回，事件流正常结束后执行 [onBack]。
+ * 收到合成的手势进度时仅消费事件，取消时保留当前页面或弹层状态。
  */
 @Composable
 fun HierarchicalBackHandler(

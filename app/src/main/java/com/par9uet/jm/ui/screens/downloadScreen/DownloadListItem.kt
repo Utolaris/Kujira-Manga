@@ -19,7 +19,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import com.par9uet.jm.ui.components.MotionCard as Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -156,7 +159,10 @@ fun DownloadRowItem(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onPause: (() -> Unit)? = null,
+    onResume: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val navigator = LocalCoverNavigator.current
     val coverBounds = remember(group.id) { com.par9uet.jm.ui.interaction.CoverSourceBounds() }
@@ -180,7 +186,7 @@ fun DownloadRowItem(
                 .fillMaxWidth()
                 .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (editing) {
                 Checkbox(checked = selected, onCheckedChange = null)
@@ -193,7 +199,7 @@ fun DownloadRowItem(
                     .aspectRatio(3f / 4f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .coverSourceBounds(group.id, coverBounds)
+                    .coverSourceBounds(group.id, coverBounds)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -220,10 +226,51 @@ fun DownloadRowItem(
             }
             DownloadStateBlock(
                 modifier = Modifier
-                    .width(92.dp)
+                    .width(76.dp)
                     .fillMaxHeight(),
                 group = group
             )
+            if (!editing) {
+                when (group.status) {
+                    DownloadItemStatus.DOWNLOADING, DownloadItemStatus.PENDING -> {
+                        if (onPause != null) {
+                            IconButton(onClick = onPause) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Pause,
+                                    contentDescription = "暂停下载",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    DownloadItemStatus.PAUSED -> {
+                        if (onResume != null) {
+                            IconButton(onClick = onResume) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "继续下载",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    DownloadItemStatus.ERROR -> {
+                        if (onRetry != null) {
+                            IconButton(onClick = onRetry) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "重试下载",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    DownloadItemStatus.COMPLETE -> Unit
+                }
+            }
             IconButton(onClick = onCancel) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

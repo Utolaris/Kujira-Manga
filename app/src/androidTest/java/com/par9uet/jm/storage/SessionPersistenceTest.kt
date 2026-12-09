@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.Gson
+import com.par9uet.jm.core.model.User
 import com.par9uet.jm.storage.ReadHistoryManager
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
@@ -30,6 +31,9 @@ class SessionPersistenceTest {
     }
     private val storedValues get() =
         context.getSharedPreferences(SecureStorage.DATA_PREFERENCES_NAME, Context.MODE_PRIVATE)
+
+    private val startupValues get() =
+        context.getSharedPreferences(SecureStorage.STARTUP_PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     @Test fun temporaryEncryptionFailurePreservesExistingCiphertextAndNeverWritesPlain() {
         val storage = SecureStorage(context)
@@ -80,5 +84,29 @@ class SessionPersistenceTest {
             restored.markRead(100, 102)
             assertEquals(0, restored.lastReadPageIndex(100, 102))
         } finally { historyStorage.remove() }
+    }
+
+    @Test fun jwtAndAvsSurviveProcessStyleReconstructionInOneEncryptedRecord() {
+        fun secure() = SecureStorage(context)
+        fun storage() = SecureCookieStorage(secure())
+        val avs = Cookie.Builder().name("AVS").value("instrumented-avs")
+            .hostOnlyDomain("api.example").secure().build()
+        val identity = User.create().copy(id = 7, username = "instrumented", password = "synthetic")
+        try {
+            assertTrue(storage().setAuthenticatedSession(listOf(avs), "instrumented-jwt", identity))
+            val restored = storage()
+            assertEquals(listOf(avs), restored.get())
+            assertEquals("instrumented-jwt", restored.bearerToken())
+            assertEquals(identity, SecureUserStorage(secure()).get())
+            val ciphertext = startupValues.getString("auth_session_v2", null).orEmpty()
+            assertTrue(ciphertext.startsWith("enc:"))
+            assertFalse(ciphertext.contains("instrumented-jwt"))
+
+            restored.remove()
+            assertTrue(storage().get().isEmpty())
+            assertEquals(0, SecureUserStorage(secure()).get().id)
+        } finally {
+            storage().remove()
+        }
     }
 }

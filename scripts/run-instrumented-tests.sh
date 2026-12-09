@@ -441,6 +441,9 @@ main() {
     fi
   elif [ -n "$PACKAGE_FILTER" ]; then
     instrument_args+=(-e package "$PACKAGE_FILTER")
+  else
+    # Full regression skips @LargeTest diagnostic benchmarks; run them explicitly via -c.
+    instrument_args+=(-e notAnnotation androidx.test.filters.LargeTest)
   fi
 
   local logcat_file="$PROJECT_DIR/build/instrumented-logcat.txt"

@@ -128,7 +128,8 @@ tun:
 | 脚本 | 关系 |
 |---|---|
 | `scripts/android` | **默认入口** |
-| `scripts/install-debug.sh` | 兼容入口，转调 `install-debug`（多真机时一并安装） |
+| `install-debug.sh` | 根目录快捷入口，转调 `install-debug`（多真机时一并安装） |
+| `run-unit-tests.sh` | 根目录快捷入口，锁定 JDK 21 后执行 `:app:testDebugUnitTest` |
 | `scripts/run-instrumented-tests.sh` | `./scripts/android test` 转调它；细粒度参数直接用原脚本 |
 
 ## 相关文档

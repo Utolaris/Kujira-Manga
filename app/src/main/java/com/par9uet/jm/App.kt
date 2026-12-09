@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavHostController
+import kotlinx.coroutines.flow.first
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.navigation.RetainedMainNavigation
 import com.par9uet.jm.ui.models.ComicDetailLoader
@@ -319,7 +320,10 @@ private fun MainAppContent(
     // back stack (HyperOS cold start), fall back to the durable reader resume mark.
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        kotlinx.coroutines.delay(300)
+        // 等待导航宿主挂上初始目的地即触发，避免固定 300ms 延迟拖慢冷启动续读。
+        kotlinx.coroutines.withTimeoutOrNull(300L) {
+            mainNavController.currentBackStackEntryFlow.first()
+        }
         val route = mainNavController.currentDestination?.route
         if (route != null && !route.startsWith("tab")) return@LaunchedEffect
         val session = koin.get<ReaderResumeManager>().peekResumable() ?: return@LaunchedEffect

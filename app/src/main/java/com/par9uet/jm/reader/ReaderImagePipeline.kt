@@ -25,6 +25,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
+internal interface ReaderPagePipeline {
+    val networkGeneration: StateFlow<Long>
+    suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage
+    suspend fun prefetchPage(page: ReaderPage)
+    suspend fun prefetchPageSource(page: ReaderPage)
+    fun adaptivePrefetchPolicy(
+        configuredDistance: Int,
+        jumpDistance: Int,
+        directionStreak: Int,
+        pageVelocity: Float,
+        turboMode: Boolean,
+    ): ReaderPrefetchPolicy
+    fun warmImageConnections(page: ReaderPage)
+    fun cancelPrefetch(pageKey: ReaderPageKey): Boolean
+    fun cancelAllPrefetch()
+}
+
 /** L2 coordinator for reader request priority, decode order and resource ownership. */
 class ReaderImagePipeline internal constructor(
     context: Context,
@@ -34,7 +51,7 @@ class ReaderImagePipeline internal constructor(
     connectionPool: okhttp3.ConnectionPool,
     private val cacheBudgetMb: StateFlow<Int>,
     private val downloadExemptFromCacheLimit: StateFlow<Boolean>,
-) {
+) : ReaderPagePipeline {
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(ActivityManager::class.java)
     private val memoryClassMb = activityManager?.memoryClass ?: 256
@@ -78,14 +95,17 @@ class ReaderImagePipeline internal constructor(
         visibleRequestTracker = visibleRequestTracker,
     )
 
+    override val networkGeneration: StateFlow<Long> = imageHostHealthManager.networkGeneration
+
     // DoH is shared by the HTTP client; CDN ordering remains in the source molecule.
+    // 单次请求超时严格小于可见页总预算（24s），确保卡死节点能及时触发 HOST_FAILURE 冷却并切到备用节点。
     private val httpClient = OkHttpClient.Builder()
         .dns(dohManager)
         .connectionPool(connectionPool)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(40, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(14, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
     private val imageHostManager = ReaderImageHostManager(
@@ -109,7 +129,7 @@ class ReaderImagePipeline internal constructor(
         observeCacheBudget()
     }
 
-    suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage =
+    override suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage =
         withReaderVisibleLoadDeadline(VISIBLE_LOAD_TIMEOUT_MILLIS) {
             request(page, ReaderRequestPriority.VISIBLE, currentProfile())
         }
@@ -118,7 +138,7 @@ class ReaderImagePipeline internal constructor(
     suspend fun loadForDownload(page: ReaderPage): ReaderDecodedPage =
         request(page, ReaderRequestPriority.BACKGROUND, ReaderDecodeProfile.DOWNLOAD)
 
-    suspend fun prefetchPage(page: ReaderPage) {
+    override suspend fun prefetchPage(page: ReaderPage) {
         if (imageWorkConcurrency == 1) {
             prefetchPageSource(page)
         } else {
@@ -127,11 +147,11 @@ class ReaderImagePipeline internal constructor(
     }
 
     /** Source-only warming keeps a single-slot device responsive and avoids bitmap heap growth. */
-    suspend fun prefetchPageSource(page: ReaderPage) {
+    override suspend fun prefetchPageSource(page: ReaderPage) {
         sourceLoader.prefetchSource(page)
     }
 
-    internal fun adaptivePrefetchPolicy(
+    override fun adaptivePrefetchPolicy(
         configuredDistance: Int,
         jumpDistance: Int,
         directionStreak: Int,
@@ -149,11 +169,11 @@ class ReaderImagePipeline internal constructor(
         turboMode = turboMode,
     )
 
-    fun warmImageConnections(page: ReaderPage) {
+    override fun warmImageConnections(page: ReaderPage) {
         imageHostManager.warmImageConnections(page.originSrc)
     }
 
-    fun cancelPrefetch(pageKey: ReaderPageKey): Boolean {
+    override fun cancelPrefetch(pageKey: ReaderPageKey): Boolean {
         val decodedCancelled = requests.cancelPrefetchMatching {
             it.page.stableIdentity() == pageKey.stableIdentity()
         } > 0
@@ -161,7 +181,7 @@ class ReaderImagePipeline internal constructor(
         return decodedCancelled || sourceCancelled
     }
 
-    fun cancelAllPrefetch() {
+    override fun cancelAllPrefetch() {
         requests.cancelAllPrefetch()
         sourceLoader.cancelAllPrefetch()
     }
@@ -273,7 +293,12 @@ class ReaderImagePipeline internal constructor(
             } ?: decodedFile.takeIf(File::exists)?.delete()
         }
 
-        var sourceLease = sourceLoader.acquire(page, priority, retryFromDecode = false)
+        var sourceLease = sourceLoader.acquire(
+            page = page,
+            priority = priority,
+            retryFromDecode = false,
+            parentHandle = handle,
+        )
         var retriedAfterDecodeFailure = false
         var decodedPage: ReaderDecodedPage? = null
         try {
@@ -290,14 +315,19 @@ class ReaderImagePipeline internal constructor(
                         retriedAfterDecodeFailure = true
                         sourceLoader.invalidate(page.key, sourceLease)
                         sourceLease.release()
-                        sourceLease = sourceLoader.acquire(page, priority, retryFromDecode = true)
+                        sourceLease = sourceLoader.acquire(
+                            page = page,
+                            priority = priority,
+                            retryFromDecode = true,
+                            parentHandle = handle,
+                        )
                         continue
                     }
                     throw error
                 }
                 sourceLoader.promote(
                     sourceLease = sourceLease,
-                    forcePersistence = priority == ReaderRequestPriority.VISIBLE,
+                    forcePersistence = priority == ReaderRequestPriority.VISIBLE || handle.isVisible,
                 )
                 decodedPage = decodeAndCache(
                     cachePageKey = canonicalPageKey,
@@ -376,6 +406,6 @@ class ReaderImagePipeline internal constructor(
 
     private companion object {
         const val PRIORITY_RETRY_DELAY_MILLIS = 24L
-        const val VISIBLE_LOAD_TIMEOUT_MILLIS = 20_000L
+        const val VISIBLE_LOAD_TIMEOUT_MILLIS = 24_000L
     }
 }

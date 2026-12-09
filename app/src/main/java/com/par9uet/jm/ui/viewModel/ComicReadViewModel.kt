@@ -14,14 +14,15 @@ import com.par9uet.jm.download.coordinator.DownloadManager
 import com.par9uet.jm.repository.ComicRepository
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.usecase.CollectFavorite
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
+import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.ObserveLocalFavorite
 import com.par9uet.jm.favorites.usecase.UncollectFavorites
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.reader.molecule.LoadLocalChapter
-import com.par9uet.jm.reader.ReaderImagePipeline
+import com.par9uet.jm.reader.ReaderPagePipeline
 import com.par9uet.jm.reader.ReaderPageKey
 import com.par9uet.jm.reader.readerPrefetchPlan
-import com.par9uet.jm.reader.runReaderPrefetchSchedule
 import com.par9uet.jm.storage.ReaderPreferences
 import com.par9uet.jm.storage.ReadHistoryManager
 import com.par9uet.jm.core.ToastManager
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -45,9 +48,9 @@ data class LoadedPageImage(
     val aspectRatio: Float,
 )
 
-class ComicReadViewModel(
+class ComicReadViewModel internal constructor(
     private val comicRepository: ComicRepository,
-    private val readerImagePipeline: ReaderImagePipeline,
+    private val readerImagePipeline: ReaderPagePipeline,
     private val readerPreferences: ReaderPreferences,
     private val loadLocalChapter: LoadLocalChapter,
     private val toastManager: ToastManager,
@@ -61,12 +64,22 @@ class ComicReadViewModel(
     private val readerResumeManager: com.par9uet.jm.storage.ReaderResumeManager,
     private val localMode: com.par9uet.jm.core.model.ConnectionModeStatus,
     private val localBrowseHistory: com.par9uet.jm.storage.LocalBrowseHistoryManager,
+    loadFavoriteFolderChoices: LoadFavoriteFolderChoices,
+    moveFavorites: MoveFavorites,
 ) : ViewModel() {
     /** Reader screen collects prefs/auth/history through the VM instead of getKoin. */
     val readMode = readerPreferences.readMode
     val readTapMode = readerPreferences.readTapMode
     val authState = userManager.authState
     val readHistoryState = readHistoryManager.readHistoryState
+    /** 切网代次：网络环境切换后通知阅读内页中已失败的图片自动重试。 */
+    val networkGeneration get() = readerImagePipeline.networkGeneration
+    private val _manualRetryGeneration = MutableStateFlow(0L)
+    val manualRetryGeneration = _manualRetryGeneration.asStateFlow()
+
+    fun retryFailedPages() {
+        _manualRetryGeneration.value += 1L
+    }
 
     fun historyKey(comic: Comic?, fallbackId: Int): Int =
         readHistoryManager.historyKey(comic, fallbackId)
@@ -113,10 +126,11 @@ class ComicReadViewModel(
 
     val size: Int get() = _comicPicState.value.data?.size ?: 0
 
-    private var prefetchScheduleJob: Job? = null
+    private val activePrefetchJobs = mutableMapOf<ReaderPageKey, Job>()
     private var prefetchScheduleKeys = emptyList<ReaderPageKey>()
     private var prefetchScheduleSourceOnly = false
     private var prefetchScheduleParallelism = 1
+    private var prefetchGate = Semaphore(1)
     private var foregroundLoadJob: Job? = null
     private var foregroundIndex: Int? = null
     private var lastScheduledIndex: Int? = null
@@ -134,6 +148,13 @@ class ComicReadViewModel(
                     isError = false,
                     errorMsg = ""
                 )
+            }
+            // 若已知归属历史 key（传入 hint 或本地历史已有记录），先就地恢复 readHistoryComicId，
+            // 让页表先到时直接跳到上次阅读页码，无需等待详情接口返回后再调度首图。
+            val knownKey = historyId.takeIf { it > 0 }
+                ?: readHistoryManager.existingHistoryKeyForChapter(comicId)
+            if (knownKey != null) {
+                readHistoryComicId.intValue = readHistoryManager.markRead(knownKey, comicId)
             }
             when (val data = comicRepository.getComicDetail(comicId)) {
                 is NetWorkResult.Error -> {
@@ -191,6 +212,31 @@ class ComicReadViewModel(
     private var imageLoadGeneration = 0L
     private var favoriteActionRunning = false
     private var localFavoriteJob: Job? = null
+    private val folderPicker = FavoriteFolderPicker(
+        viewModelScope, favoriteSession, localMode, loadFavoriteFolderChoices, collectFavorite, moveFavorites, toastManager,
+    )
+    internal val favoriteFolderPicker = folderPicker.state
+
+    fun openFavoriteFolderPicker(comicId: Int) {
+        if (!favoriteActionRunning && _comicDetailState.value.data?.id == comicId) {
+            folderPicker.open(comicId)
+        }
+    }
+
+    fun dismissFavoriteFolderPicker(comicId: Int) = folderPicker.dismiss(comicId)
+
+    fun collectToFolder(comicId: Int, folderId: Int) {
+        if (favoriteActionRunning) return
+        val comic = _comicDetailState.value.data?.takeIf { it.id == comicId } ?: return
+        folderPicker.choose(comic, folderId) { setFavoriteFlag(comicId, true) }
+    }
+
+    private fun setFavoriteFlag(comicId: Int, collected: Boolean) {
+        _comicDetailState.update { state ->
+            val comic = state.data?.takeIf { it.id == comicId } ?: return@update state
+            state.copy(data = comic.copy(isCollect = collected))
+        }
+    }
 
     /**
      * 阅读器的「已收藏」也只认本地收藏快照，理由同详情页：云端 `is_favorite` 在多端互踢、
@@ -213,7 +259,7 @@ class ComicReadViewModel(
     }
 
     private fun updateCollectState(comicId: Int, targetCollect: Boolean) {
-        if (favoriteActionRunning) return
+        if (favoriteActionRunning || folderPicker.isSubmitting) return
         val comic = _comicDetailState.value.data?.takeIf { it.id == comicId } ?: return
         if (comic.isCollect == targetCollect) return
         val snapshot = favoriteSession.snapshot()
@@ -233,11 +279,9 @@ class ComicReadViewModel(
                     }
                     is NetWorkResult.Success -> {
                         favoriteSession.withCurrentSession(snapshot) {
-                            if (targetCollect) AppHaptics.success()
+                            if (targetCollect) AppHaptics.success() else AppHaptics.tick()
                             toastManager.showAsync(if (targetCollect) "收藏成功" else "取消收藏成功")
-                            _comicDetailState.update {
-                                if (it.data?.id == comicId) it.copy(data = it.data.copy(isCollect = targetCollect)) else it
-                            }
+                            setFavoriteFlag(comicId, targetCollect)
                         } ?: toastManager.showAsync("登录状态已变化，请重试")
                     }
                 }
@@ -294,9 +338,6 @@ class ComicReadViewModel(
                             data = pages,
                         )
                     }
-                    pages.firstOrNull()?.let { page ->
-                        readerImagePipeline.warmImageConnections(page.toReaderPage())
-                    }
                     onSuccess?.invoke()
                 }
             }
@@ -343,6 +384,12 @@ class ComicReadViewModel(
                 }
             }
         }
+    }
+
+    /** 仅在后台静默预解码单页到内存缓存，不触发周围多页预取风暴，用于入场转场期间预热首屏目标页。 */
+    fun preloadTargetPage(index: Int) {
+        if (size <= 0 || index !in 0 until size) return
+        loadVisible(index)
     }
 
     fun decodeIndex(index: Int, @Suppress("UNUSED_PARAMETER") context: Context) {
@@ -418,7 +465,6 @@ class ComicReadViewModel(
     private fun loadVisible(index: Int) {
         val page = comicPicState.value.data?.getOrNull(index) ?: return
         if (foregroundLoadJob?.isActive == true && foregroundIndex == index) return
-        readerImagePipeline.warmImageConnections(page.toReaderPage())
         foregroundLoadJob?.cancel()
         foregroundIndex = index
         foregroundLoadJob = viewModelScope.launch {
@@ -461,8 +507,9 @@ class ComicReadViewModel(
             pages.getOrNull(plannedIndex)?.let { plannedIndex to it }
         }
         val desiredKeys = plannedPages.map { it.second.readerPageKey() }
+        val allStillScheduled = desiredKeys.all { activePrefetchJobs[it]?.isActive == true }
         if (
-            prefetchScheduleJob?.isActive == true &&
+            allStillScheduled &&
             desiredKeys == prefetchScheduleKeys &&
             policy.sourceOnly == prefetchScheduleSourceOnly &&
             policy.parallelism == prefetchScheduleParallelism
@@ -470,37 +517,47 @@ class ComicReadViewModel(
             return
         }
 
-        val staleKeys = prefetchScheduleKeys.toSet() - desiredKeys.toSet()
-        val previousJob = prefetchScheduleJob
-        previousJob?.cancel()
-        previousJob?.invokeOnCompletion {
-            staleKeys.forEach(readerImagePipeline::cancelPrefetch)
+        val desiredSet = desiredKeys.toSet()
+        val staleKeys = (prefetchScheduleKeys.toSet() + activePrefetchJobs.keys) - desiredSet
+        staleKeys.forEach { staleKey ->
+            activePrefetchJobs.remove(staleKey)?.cancel()
+            readerImagePipeline.cancelPrefetch(staleKey)
         }
-        staleKeys.forEach(readerImagePipeline::cancelPrefetch)
 
+        if (policy.parallelism != prefetchScheduleParallelism) {
+            prefetchGate = Semaphore(policy.parallelism.coerceAtLeast(1))
+        }
+        val gate = prefetchGate
+        val sourceOnly = policy.sourceOnly
         prefetchScheduleKeys = desiredKeys
-        prefetchScheduleSourceOnly = policy.sourceOnly
+        prefetchScheduleSourceOnly = sourceOnly
         prefetchScheduleParallelism = policy.parallelism
-        val job = viewModelScope.launch {
-            runReaderPrefetchSchedule(plannedPages, policy.parallelism) { (plannedIndex, page) ->
-                try {
-                    if (policy.sourceOnly) {
-                        readerImagePipeline.prefetchPageSource(page.toReaderPage())
-                    } else {
-                        readerImagePipeline.prefetchPage(page.toReaderPage())
+
+        // 仍在目标窗口内的页保留其已有下载任务，只为新进入窗口的页补建受并发上限约束的预取协程。
+        plannedPages.forEach { (plannedIndex, page) ->
+            val key = page.readerPageKey()
+            if (activePrefetchJobs[key]?.isActive == true) return@forEach
+            val job = viewModelScope.launch {
+                gate.withPermit {
+                    try {
+                        if (sourceOnly) {
+                            readerImagePipeline.prefetchPageSource(page.toReaderPage())
+                        } else {
+                            readerImagePipeline.prefetchPage(page.toReaderPage())
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // Speculative failures remain silent; a later visible request retries because
+                        // the failed in-flight entry is removed by the pipeline.
+                        log("prefetch index $plannedIndex failed: ${e.message}")
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    // Speculative failures remain silent; a later visible request retries because
-                    // the failed in-flight entry is removed by the pipeline.
-                    log("prefetch index $plannedIndex failed: ${e.message}")
                 }
             }
-        }
-        prefetchScheduleJob = job
-        job.invokeOnCompletion {
-            if (prefetchScheduleJob === job) prefetchScheduleJob = null
+            activePrefetchJobs[key] = job
+            job.invokeOnCompletion {
+                if (activePrefetchJobs[key] === job) activePrefetchJobs.remove(key)
+            }
         }
     }
 
@@ -508,12 +565,13 @@ class ComicReadViewModel(
         foregroundLoadJob?.cancel()
         foregroundLoadJob = null
         foregroundIndex = null
-        prefetchScheduleJob?.cancel()
-        prefetchScheduleJob = null
+        activePrefetchJobs.values.toList().forEach { it.cancel() }
+        activePrefetchJobs.clear()
         prefetchScheduleKeys.forEach(readerImagePipeline::cancelPrefetch)
         prefetchScheduleKeys = emptyList()
         prefetchScheduleSourceOnly = false
         prefetchScheduleParallelism = 1
+        prefetchGate = Semaphore(1)
         readerImagePipeline.cancelAllPrefetch()
         lastScheduledIndex = null
         lastDirection = 1

@@ -22,20 +22,22 @@ import org.junit.Test
 
 class ReaderAccelerationTest {
     @Test
-    fun visibleSourcePolicyLimitsCandidatesAndDisablesHedgeWhenEveryKnownHostIsSlow() {
+    fun visibleSourcePolicyCoversFourCandidatesAndWidensHedgeDelayWhenSlow() {
         val healthy = readerVisibleSourcePolicy(
-            orderedUrls = listOf("primary", "secondary", "third"),
+            orderedUrls = listOf("primary", "secondary", "third", "fourth", "fifth"),
             fastestKnownLatencyMillis = 449L,
         )
         val degraded = readerVisibleSourcePolicy(
-            orderedUrls = listOf("primary", "secondary", "third"),
+            orderedUrls = listOf("primary", "secondary", "third", "fourth", "fifth"),
             fastestKnownLatencyMillis = 450L,
         )
 
-        assertEquals(listOf("primary", "secondary"), healthy.urls)
-        assertEquals(listOf("primary", "secondary"), degraded.urls)
+        assertEquals(listOf("primary", "secondary", "third", "fourth"), healthy.urls)
+        assertEquals(listOf("primary", "secondary", "third", "fourth"), degraded.urls)
         assertTrue(healthy.hedgeEnabled)
-        assertFalse(degraded.hedgeEnabled)
+        assertEquals(HEALTHY_HEDGE_DELAY_MILLIS, healthy.hedgeDelayMillis)
+        assertTrue(degraded.hedgeEnabled)
+        assertEquals(DEGRADED_HEDGE_DELAY_MILLIS, degraded.hedgeDelayMillis)
     }
 
     @Test
@@ -282,5 +284,31 @@ class ReaderAccelerationTest {
             assertEquals(1, calls.get())
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
+    }
+
+    @Test
+    fun singleSlotDisablesConcurrentHedgeAndScrubbingJumpShrinksPrefetchWindow() {
+        val singleSlotPolicy = readerVisibleSourcePolicy(
+            orderedUrls = listOf("primary", "secondary"),
+            fastestKnownLatencyMillis = 120L,
+            singleNetworkSlot = true,
+        )
+        assertFalse(singleSlotPolicy.hedgeEnabled)
+        assertEquals(listOf("primary", "secondary"), singleSlotPolicy.urls)
+
+        val scrubbingJump = readerAdaptivePrefetchPolicy(
+            configuredDistance = 6,
+            memoryClassMb = 768,
+            lowRamDevice = false,
+            singleNetworkSlot = false,
+            jumpDistance = 20,
+            directionStreak = 1,
+            pageVelocity = 2.0f,
+            networkLatencyMillis = 100L,
+            turboMode = true,
+        )
+        assertTrue(scrubbingJump.distance <= 2)
+        assertTrue(scrubbingJump.sourceOnly)
+        assertEquals(1, scrubbingJump.parallelism)
     }
 }

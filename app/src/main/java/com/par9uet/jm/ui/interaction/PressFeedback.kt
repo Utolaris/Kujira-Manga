@@ -21,8 +21,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 internal const val PressScale = .96f
-internal const val PressInMillis = 120
-internal const val PressOutMillis = 200
+internal const val PressInMillis = 80
+internal const val PressOutMillis = 140
 
 internal fun motionEnabled(): Boolean = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
 

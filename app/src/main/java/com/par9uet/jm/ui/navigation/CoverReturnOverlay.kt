@@ -152,8 +152,7 @@ internal class CoverReturns(
 @Composable
 internal fun CoverReturnOverlay(returns: CoverReturns, backgroundColor: Color) {
     val frame = returns.frame ?: return
-    // Pointer consumption cannot stop Android's edge-back dispatcher. While the committed
-    // return owns the screen, drain additional back gestures before the restored NavHost.
+    // Consume repeated system Back events while the return animation covers the restored NavHost.
     HierarchicalBackHandler { }
     Canvas(Modifier.fillMaxSize().testTag("cover-return-overlay")) {
         val f = returns.progress

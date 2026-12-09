@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-internal data class ReaderPrefetchPolicy(
+data class ReaderPrefetchPolicy(
     val distance: Int,
     val sourceOnly: Boolean,
     val parallelism: Int,
@@ -24,6 +24,17 @@ internal fun readerAdaptivePrefetchPolicy(
 ): ReaderPrefetchPolicy {
     val base = configuredDistance.coerceIn(0, MAX_PREFETCH_DISTANCE)
     if (base == 0) return ReaderPrefetchPolicy(0, singleNetworkSlot, 1)
+
+    // 拖动进度条/长距跳页刚落点或极高速扫页尚未形成稳定方向前，先收敛推测窗口，避免大量无效预取拥塞队列。
+    val scrubbingJump = (jumpDistance >= 4 && directionStreak <= 1) ||
+        (pageVelocity >= 5.0f && directionStreak <= 2)
+    if (scrubbingJump) {
+        return ReaderPrefetchPolicy(
+            distance = base.coerceAtMost(if (singleNetworkSlot) 1 else 2),
+            sourceOnly = true,
+            parallelism = 1,
+        )
+    }
 
     val memoryCap = when {
         lowRamDevice || memoryClassMb < 384 -> 2

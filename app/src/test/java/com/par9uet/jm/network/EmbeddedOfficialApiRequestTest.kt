@@ -55,4 +55,26 @@ class EmbeddedOfficialApiRequestTest {
         assertSame(foreign, foreign.withOfficialApiRequest(domains))
         assertSame(unsigned, unsigned.withOfficialApiRequest(domains))
     }
+
+    @Test fun `domain server fetch swaps first two SDK mirrors to prefer Hong Kong before Singapore`() {
+        val mirrors = listOf(
+            "https://c01.mirror.example/newsvr-2025.txt",
+            "https://c02.mirror.example/newsvr-2025.txt",
+        )
+        val firstReq = Request.Builder().url(mirrors[0]).get().build()
+        val secondReq = Request.Builder().url(mirrors[1]).get().build()
+        val unrelated = Request.Builder().url("https://c01.mirror.example/other.txt").get().build()
+
+        assertEquals("c02.mirror.example", firstReq.withOfficialDomainServerOrder(mirrors).url.host)
+        assertEquals("c01.mirror.example", secondReq.withOfficialDomainServerOrder(mirrors).url.host)
+        assertSame(unrelated, unrelated.withOfficialDomainServerOrder(mirrors))
+    }
+
+    @Test fun `filterOfficialApiDomains removes excluded Line 5 while preserving other mirrors`() {
+        val line5 = "www." + "cdn" + "utc.me"
+        val filtered = filterOfficialApiDomains(listOf("api1.example", line5, "api2.example"))
+        assertEquals(listOf("api1.example", "api2.example"), filtered)
+        // If only Line 5 is present, never collapse the pool to empty.
+        assertEquals(listOf(line5), filterOfficialApiDomains(listOf(line5)))
+    }
 }

@@ -104,10 +104,6 @@ internal class CoverThumbnailCache(
         return file
     }
 
-    /**
-     * Copies raw compressed bytes while [sourceFile] is open, then asynchronously decodes at
-     * <= 360x480 and writes a compact WebP thumbnail without blocking the caller.
-     */
     fun scheduleWriteFromOriginal(cacheKey: String, sourceFile: File) {
         val target = fileFor(cacheKey) ?: return
         if (target.isFile && target.length() > 0L) return

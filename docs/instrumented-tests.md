@@ -22,7 +22,7 @@ JVM 测试覆盖不了真机行为：文件型 Room、真实文件系统 / SAF�
 ./scripts/run-instrumented-tests.sh <序列号>               # 多台设备时指定
 ```
 
-脚本会：`assembleDebug` + `assembleDebugAndroidTest` → 覆盖安装两个 APK → 准备设备 → `am instrument`。只连一台设备时可省略序列号。
+脚本会：`assembleDebug` + `assembleDebugAndroidTest` → 覆盖安装两个 APK → 准备设备 → `am instrument`（全量跑测默认附带 `-e notAnnotation androidx.test.filters.LargeTest` 跳过 `@LargeTest` 诊断基准，单独指定 `-c` / `test-class` 时仍会执行）。只连一台设备时可省略序列号。
 
 默认 `install -r` **保留数据**（登录、设置、下载记录）。覆盖安装失败会直接退出；确认签名/降级问题后再用 `--fresh`。
 
@@ -76,18 +76,17 @@ adb shell appops get kujira.manga.debug | grep 10021
 
 | 包 | 类 | 真机上要什么 |
 | --- | --- | --- |
-| backup | `BackupRestoreOperationsTest` | 备份编解码 + 下载排队 |
+| backup | `BackupRestoreOperationsTest` | 缺失 `content://` URI 的 `ContentResolver` 读写失败校验（纯备份切换与恢复规划已由 JVM `BackupRestorePlanningTest` 覆盖） |
 | cache | `DocumentCacheStorageTest` | SAF 文档 |
 | cache.migration | `CacheMigrationDeviceTest` | 文件↔SAF 互迁、旧 ZIP、不可读来源不切目录；下载/迁移**不写** `.nomedia`，用户的漫画在文件管理器里可见 |
 | database | `AppDatabaseMigrationTest` / `FavoriteStoreRealDatabaseTest` | Room migration；文件型 SQLite、中文搜索、账号隔离；各收藏夹共享的同步完成时间在重开数据库后保留 |
-| download | `DownloadContentFilesTest` | 章节页文件读写 |
+| download | `DownloadContentFilesTest` | 本地章节页文件读写、截断 `.webp` 重写与旧目录回退 |
 | download.export | `PdfExportDeviceTest` | 真实 `PdfDocument` + SAF；失败时用 `DocumentsContract.deleteDocument` 清不完整 PDF |
+| favorites.data | `FavoriteStoreSyncTest` | 收藏同步与 Room 事务及 SQLite Trigger 零多余写入 |
 | launcher | `LauncherDisguiseInstrumentedTest` | 桌面别名 |
-| network | `DohStartupRaceTest` | DoH 启动竞态 |
-| storage | `SessionPersistenceTest`、`OfficialAuthSessionPersistenceTest` | 会话落盘；身份/JWT/AVS 单记录持久化与退出撤销；独立 preferences 不影响运行账号 |
-| store | `FavoriteStoreSyncTest` | 收藏同步与 Room 事务（测试包仍在 `store`，主源码 `store` 已拆到领域包） |
+| storage | `SessionPersistenceTest` | Keystore 会话落盘、旧 Cookie 迁移与身份/JWT/AVS 单记录持久化；UUID 隔离 preferences 不影响运行账号 |
 | network | `AppHttpClientDoHDeviceTest` | 真实图片健康探测必须调用注入的 DNS，禁止绕过到系统 DNS |
-| ui / ui.glass / ui.navigation / ui.viewModel | `FavoriteSyncGridTest`、`MainNavigationFlowTest`、`NavigationInteractionTest`、`SearchResultRefreshContentTest`、`PagingRefreshRetryTest`、`GlassCaptureHostSettleTest`、`RetainedMainNavigationTest`、`ReaderFavoriteMutationTest` | Compose 必须 RESUMED；Glass 静态源要能收敛；分页网格刷新失败应保留列表并可重试（组件测试，不代表真实 App 后台恢复验证） |
+| ui / ui.glass / ui.navigation | `FavoriteSyncGridTest`、`NavigationInteractionTest`、`SearchResultRefreshContentTest`、`PagingRefreshRetryTest`、`GlassCaptureHostSettleTest`、`RetainedMainNavigationTest` | Compose 必须 RESUMED；Glass 静态源要能收敛；分页网格刷新失败应保留列表并可重试；长按返回清栈到真实 `tab/{tabName}?`（组件测试，不代表真实 App 后台恢复验证） |
 | ui | `DinnerGridTest` | 多列交错排布、封面比例、列数改变、整行页尾及封面点击（合成封面） |
 | ui | `DinnerNavigationAndPagingTest` | Glass 重建后多列位置恢复、封面导航、触底自动加载、防重入和错误重试（合成文章） |
 | ui | `DinnerArticleRenderingTest` | 原生文章段落/表格/代码显示；详情加载失败后重试恢复（合成文章组件测试，不代表真实图床或站内跳转的真机验证） |
@@ -102,7 +101,6 @@ adb shell appops get kujira.manga.debug | grep 10021
 | ui | `GridColumnSliderDialogTest` | 网格列数复用离散额度滑条、弹窗避开顶部栏、下载中心名称、各行独立选择与确认后保存（合成设置数据） |
 | ui | `CoverTransitionFlowTest` | Glass 分层入场顺序、侧滑进度/取消保持详情不动及确认后完整退场、平板双栏评论滚动保持左侧封面固定、空白区不拖动而封面可拖动回弹、反向返回/来源移除/详情封面离屏/二次触碰及侧滑隔离、阅读返回不重播与触边震动（合成 UI） |
 | ui | `PressFeedbackRenderingTest` | V3 按压取消与收藏心形反馈的像素尺寸（合成 UI） |
-| ui | `SubpixelGridScrollTest` | 通过 UserInput / SideEffect 两种嵌套滚动来源验证真实 LazyGrid 坐标连续性、条目不随余量重组及程序跳转后余量清除；不代表手势或默认惯性验证 |
 | ui | `CoverWorkVisibilityTest` | 真实 PNG 文件经生产可见性解码器在滚动中显示；保留页/离屏可见性及淡入像素（文件源标记为 DISK，不代表 Coil 磁盘缓存命中率验证） |
 | ui | `TabletModalLayoutTest` | 平板横竖窗口均为 75% 宽度、草稿保留、短窗口取消按钮可见及手机设置弹窗两侧间隙 |
 | worker | `DownloadComicWorkerContractTest`、`CacheMigrationWorkerContractTest`、`LocalModeExitNotificationTest` | 真实 `WorkerParameters`；本地模式同步的常驻通知 |

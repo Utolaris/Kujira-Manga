@@ -360,4 +360,80 @@ class ReaderPipelineTest {
             ),
         )
     }
+
+    @Test
+    fun visiblePromotionPropagatesToLinkedSourceRegistryWithoutSelfPreemption() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val tracker = ReaderVisibleRequestTracker()
+        val pageRegistry = ReaderInFlightRegistry<String, String>(
+            scope = scope,
+            visibleRequestTracker = tracker,
+        )
+        val sourceRegistry = ReaderInFlightRegistry<String, String>(
+            scope = scope,
+            visibleRequestTracker = tracker,
+        )
+        val sourceEntered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val allowFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        val prefetch = async {
+            pageRegistry.request("page", ReaderRequestPriority.PREFETCH) { pageHandle ->
+                val lease = sourceRegistry.acquire(
+                    key = "source",
+                    priority = ReaderRequestPriority.PREFETCH,
+                    parentHandle = pageHandle,
+                ) { sourceHandle ->
+                    sourceEntered.complete(Unit)
+                    // Before propagation, promoting page made tracker.hasVisibleRequest=true while
+                    // sourceHandle.isVisible stayed false, trapping this call in awaitBackgroundTurn.
+                    withTimeout(1_000L) {
+                        while (!sourceHandle.isVisible) delay(5L)
+                    }
+                    sourceHandle.awaitBackgroundTurn()
+                    allowFinish.await()
+                    "decoded-bytes"
+                }
+                try {
+                    lease.value
+                } finally {
+                    lease.release()
+                }
+            }
+        }
+
+        withTimeout(1_000L) { sourceEntered.await() }
+        val visible = async(start = CoroutineStart.UNDISPATCHED) {
+            pageRegistry.request("page", ReaderRequestPriority.VISIBLE) { error("duplicate loader") }
+        }
+
+        allowFinish.complete(Unit)
+        assertEquals("decoded-bytes", withTimeout(1_000L) { visible.await() })
+        assertEquals("decoded-bytes", withTimeout(1_000L) { prefetch.await() })
+        assertEquals(0, tracker.count())
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        Unit
+    }
+
+    @Test
+    fun networkSchedulerPromotesAfterTotalAcquireWithoutDoubleRelease() = runBlocking {
+        val scheduler = ReaderNetworkScheduler(
+            totalConcurrency = 2,
+            initialBackgroundConcurrency = 1,
+        )
+        var visibleChecks = 0
+        val promotedPermit = scheduler.acquire(
+            isVisible = {
+                visibleChecks++
+                visibleChecks >= 3
+            },
+            hasVisibleRequest = { false },
+        )
+        promotedPermit.close()
+
+        // Both total slots must remain intact and acquirable after closing the promoted permit.
+        val first = scheduler.acquire(isVisible = { true }, hasVisibleRequest = { true })
+        val second = scheduler.acquire(isVisible = { true }, hasVisibleRequest = { true })
+        first.close()
+        second.close()
+    }
 }

@@ -36,8 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import com.par9uet.jm.core.performMenuOpenHaptic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,6 +84,7 @@ private fun HomeSkeleton(
     minSize: Dp,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
+    startContentPadding: Dp,
     gridState: LazyGridState,
     modifier: Modifier = Modifier,
 ) {
@@ -94,7 +95,7 @@ private fun HomeSkeleton(
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(
-            start = 12.dp,
+            start = startContentPadding,
             end = 12.dp,
             top = topContentPadding,
             bottom = 16.dp + bottomContentPadding,
@@ -111,6 +112,7 @@ internal fun HomeScreen(
     homeViewModel: HomeViewModel = koinActivityViewModel(),
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
+    startContentPadding: Dp = 12.dp,
     pullDownState: PullDownActionState = rememberPullDownActionState(),
     onPullDownSearch: () -> Unit = {},
     isActive: Boolean = true,
@@ -158,6 +160,7 @@ internal fun HomeScreen(
             minSize = gridMinCellSize,
             topContentPadding = topContentPadding + pullRevealPadding,
             bottomContentPadding = bottomContentPadding,
+            startContentPadding = startContentPadding,
             gridState = gridState,
             modifier = pullDownModifier,
         )
@@ -184,7 +187,7 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(
-                start = 12.dp,
+                start = startContentPadding,
                 end = 12.dp,
                 top = topContentPadding + pullRevealPadding,
                 bottom = 16.dp + bottomContentPadding,
@@ -276,7 +279,7 @@ internal fun HomeGlassTopBar(
     onNotifications: () -> Unit,
     hasUnreadNotifications: Boolean = false,
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
+    val view = LocalView.current
     AppGlassTopBar(
         surfaceId = "primary-home-top-bar",
         statusBarInset = statusBarInset,
@@ -287,7 +290,7 @@ internal fun HomeGlassTopBar(
                     .fillMaxSize()
                     .glassMenuAnchor(categoryMenuState)
                     .clickable {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        view.performMenuOpenHaptic()
                         moreMenuState.dismiss()
                         categoryMenuState.open()
                     },

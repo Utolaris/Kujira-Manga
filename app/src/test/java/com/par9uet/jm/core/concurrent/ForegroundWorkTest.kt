@@ -40,4 +40,22 @@ class ForegroundWorkTest {
         advanceTimeBy(750); runCurrent()
         assertTrue(waiting.isCompleted)
     }
+
+    @Test fun awaitIdleIfBusyPassesImmediatelyWhenIdleAndYieldsWhenScrolling() = runTest {
+        val work = ForegroundWork()
+        val idleCall = async { work.awaitIdleIfBusy() }
+        runCurrent()
+        assertTrue(idleCall.isCompleted)
+
+        work.update("home-scroll", true)
+        val busyCall = async { work.awaitIdleIfBusy() }
+        runCurrent()
+        assertFalse(busyCall.isCompleted)
+
+        work.update("home-scroll", false)
+        advanceTimeBy(749); runCurrent()
+        assertFalse(busyCall.isCompleted)
+        advanceTimeBy(1); runCurrent()
+        assertTrue(busyCall.isCompleted)
+    }
 }

@@ -14,14 +14,6 @@ import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
 import io.github.jukomu.jmcomic.core.net.provider.DomainProbe
-import java.io.IOException
-import java.time.Duration
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +30,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * 共享内置 API 客户端管理器。
@@ -447,14 +447,10 @@ class EmbeddedClientManager(
         val config = JmConfiguration.Builder()
             .clientType(ClientType.API)
             .executor(clientExecutor)
-            .timeout(Duration.ofSeconds(20))
-            // SDK 默认 retryTimes = 5（JmConfiguration.Builder 的字段初值），不设就是每个失败请求
-            // 最多 6 次尝试，而 RetryAndDomainRedirectInterceptor 每次尝试都会
-            // domainManager.getBestDomain() 重选域名（= 失败计数最少的那个）并 replaceHost。
-            // 后端白天正常时无所谓；晚上后端一慢，6 次尝试 × 20s 就把单个请求放大到最多约 2 分钟，
-            // 而收藏同步是成百个顺序请求 —— 总时长直接以分钟计。
-            // 业务请求至多重试一次；凭据请求禁止 SDK 自动重试。
-            .retryTimes(if (persistCookies) 1 else 0)
+            .timeout(Duration.ofSeconds(15))
+            // 禁用 SDK 不区分 HTTP 方法的通用重试（避免重放收藏切换、评论、签到等非幂等 POST 写操作）；
+            // 仅由下方 IdempotentReadRetryInterceptor 对幂等读请求（GET/HEAD）执行最多 3 次重试。
+            .retryTimes(0)
             .apply { if (loginHost != null) apiDomains(listOf(loginHost)) }
             .imageTimeout(Duration.ofSeconds(60))
             .downloadThreadPoolSize(2)
@@ -475,33 +471,87 @@ class EmbeddedClientManager(
         }
         // Route every JMComic API request through the shared DoH resolver while keeping the
         // library's own domain manager, session generation, cookies and AVS handling intact.
+        // 禁用 HTTP/2 跨域名连接合并：JM 多个官方 API 域名共用 Cloudflare IP 与多域证书，
+        // OkHttp HTTP/2 连接复用会导致 TLS SNI 与 Host 不一致，被 Cloudflare 直接拒为 421 Misdirected Request。
         val clientWithCookieInjection = context.client.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
             .dns(dohManager)
             .addInterceptor(EmbeddedRequestControlScope)
-            .addInterceptor { chain ->
-                // SDK 补不上的应用层差异：
-                // 1. 官方 app 的 fetchGet 恒补 lang，SDK 只在少数方法发；
-                // 2. SDK 把 User-Agent 硬编码成 Android 9 / Chrome 91（全设备同一串），
-                //    这里换成设备真实的 WebView UA；
-                // 3. SDK 用旧版 token 盐/版本及 URL 表单，改用官方签名和 FormData。
-                val request = chain.request()
-                    .withEmbeddedLoginHost(loginHost, domainManager.domains)
-                    .withEmbeddedLang(domainManager.domains, EmbeddedRequestLanguageScope.current(languageProvider))
-                    .withEmbeddedSearchDate(domainManager.domains)
-                    .withEmbeddedUserAgent(userAgentProvider.userAgent())
-                    .withOfficialApiRequest(domainManager.domains)
-                if (domainPinning == null) return@addInterceptor chain.proceed(request)
-                // 每次尝试都记一次结果，用于判断「被固定的域名是不是真的崩了」。
-                try {
-                    val response = chain.proceed(request)
-                    domainPinning.onAttempt(
-                        request.url.host,
-                        EmbeddedDomainPinning.outcomeForStatus(response.code),
+            .apply {
+                if (persistCookies) {
+                    val apiHostPacer = EmbeddedApiHostPacer()
+                    addInterceptor(
+                        IdempotentReadRetryInterceptor(
+                            maxRetries = 3,
+                            alternateHostsProvider = { failedHost ->
+                                val candidates = buildSet {
+                                    domainPinning?.trustedDomains()?.let(::addAll)
+                                    addAll(domainManager.domains)
+                                    addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
+                                }
+                                orderAlternateContentDomains(
+                                    candidates = candidates,
+                                    failedHost = failedHost,
+                                    preferredHost = contentRoutingState.preferredHostOrNull(),
+                                )
+                            },
+                        ),
                     )
-                    response
-                } catch (error: IOException) {
-                    domainPinning.onTransportFailure(request.url.host)
-                    throw error
+                    addInterceptor { chain ->
+                        // 完整可信 API 域名集合（含固定前候选池与显式登录域），避免域名固定或重赛瞬间漏掉签名/语言改写。
+                        val trustedDomains = buildSet {
+                            addAll(domainManager.domains)
+                            domainPinning?.trustedDomains()?.let(::addAll)
+                            addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
+                            loginHost?.let(::add)
+                        }
+                        val request = chain.request()
+                            .withOfficialDomainServerOrder()
+                            .withEmbeddedLoginHost(loginHost, trustedDomains)
+                            .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
+                            .withEmbeddedSearchDate(trustedDomains)
+                            .withEmbeddedUserAgent(userAgentProvider.userAgent())
+                            .withOfficialApiRequest(trustedDomains)
+                        val shouldPace = request.url.isHttps && request.url.host in trustedDomains
+                        val executeRequest: () -> Response = {
+                            if (domainPinning == null) {
+                                chain.proceed(request)
+                            } else {
+                                // 每次尝试都记一次结果，用于判断「被固定的域名是不是真的崩了」。
+                                try {
+                                    val response = chain.proceed(request)
+                                    domainPinning.onAttempt(
+                                        request.url.host,
+                                        EmbeddedDomainPinning.outcomeForStatus(response.code),
+                                    )
+                                    response
+                                } catch (error: IOException) {
+                                    domainPinning.onTransportFailure(request.url.host)
+                                    throw error
+                                }
+                            }
+                        }
+                        if (shouldPace) {
+                            apiHostPacer.withHostPermit(request.url.host, chain.call(), executeRequest)
+                        } else {
+                            executeRequest()
+                        }
+                    }
+                } else {
+                    addInterceptor { chain ->
+                        val trustedDomains = buildSet {
+                            addAll(domainManager.domains)
+                            loginHost?.let(::add)
+                        }
+                        val request = chain.request()
+                            .withOfficialDomainServerOrder()
+                            .withEmbeddedLoginHost(loginHost, trustedDomains)
+                            .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
+                            .withEmbeddedSearchDate(trustedDomains)
+                            .withEmbeddedUserAgent(userAgentProvider.userAgent())
+                            .withOfficialApiRequest(trustedDomains)
+                        chain.proceed(request)
+                    }
                 }
             }
             .addInterceptor { chain ->
@@ -514,6 +564,10 @@ class EmbeddedClientManager(
                 // Reevaluate every redirect after BridgeInterceptor. The persisted active
                 // snapshot is authoritative, including on a fresh SDK client with no loginHost.
                 val original = chain.request()
+                val trustedAuthDomains = buildSet {
+                    addAll(domainManager.domains)
+                    domainPinning?.trustedDomains()?.let(::addAll)
+                }
                 if (persistCookies && original.url.isHttps && original.url.host in domainManager.domains) {
                     synchronized(this) {
                         if (isCurrentSession(clientSessionGeneration)) activeApiHost = original.url.host
@@ -522,17 +576,18 @@ class EmbeddedClientManager(
                 var sentCookieNames: List<String> = emptyList()
                 val request = if (persistCookies) {
                     // getOrNull()==null（Keystore 暂不可读）时不注入也不 merge 写回，
-                    // 避免空列表覆盖完整认证快照。
+                    // 避免空列表覆盖完整认证快照；同时覆盖域名固定前后的全部官方可信域，
+                    // 确保 /favorite、/watch_list 在 5xx 切到备用域名重试时仍携带 AVS 与 JWT。
                     val allowed = if (isCurrentSession(clientSessionGeneration)) {
                         embeddedCookiesForRequest(
                             cookieStorage.getOrNull().orEmpty(),
                             original.url,
-                            domainManager.domains,
+                            trustedAuthDomains,
                         )
                     } else emptyList()
                     sentCookieNames = allowed.map { it.name }
                     val jwt = if (isCurrentSession(clientSessionGeneration)) cookieStorage.bearerToken() else null
-                    original.withEmbeddedAuthHeaders(allowed, jwt, domainManager.domains)
+                    original.withEmbeddedAuthHeaders(allowed, jwt, trustedAuthDomains)
                 } else original
                 val response = chain.proceed(request)
                 if (response.code == 401) {
@@ -586,16 +641,6 @@ class EmbeddedClientManager(
         )
     }
 
-    /**
-     * 把持久化的完整会话（含 AVS）恢复到客户端自身的 CookieJar。
-     *
-     * 故意**不**把 UserStorage 里的 username 写进客户端内存缓存：
-     * cookie 恢复没有加密密码，一旦服务端踢登录（多端互踢），库会在
-     * `executePostRequest` 里用 `login(username, null)` 自动重登，
-     * 直接在 `FormBody.Builder.add` 抛
-     * "Parameter specified as non-null is null"。
-     * 评论成功后的 username 映射已有 `AuthenticatedEmbeddedClient` 兜底。
-     */
     private fun restoreSessionIntoClient(client: JmApiClient) {
         // null = Keystore 暂不可读，跳过恢复；不可当成空会话写入。
         val storedCookies = cookieStorage.getOrNull() ?: return
@@ -684,7 +729,6 @@ class EmbeddedClientManager(
         private const val LOGIN_RESPONSE_PEEK_BYTES = 256L * 1024L
         private const val DOMAIN_PROBE_TIMEOUT_SECONDS = 3L
         private const val DOMAIN_PROBE_CALL_TIMEOUT_SECONDS = 4L
-
         private const val CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS = 6L
         private const val CONTENT_FALLBACK_READ_TIMEOUT_SECONDS = 8L
         private const val CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS = 10L
@@ -755,6 +799,230 @@ internal class SessionBoundContentRoutingState(
     @Synchronized
     fun clear() {
         state = null
+    }
+}
+
+/**
+ * 单域名 API 请求节流闸门：Lab 实测后端对同一域名并发 >= 2 或 0ms 紧贴连发会直接返回空体 HTTP 500，
+ * 而单域名串行并保持 >= 150ms 间隔时成功率接近 100%。
+ * 按 host 隔离锁，不同 API 域名之间互不阻塞，且等待期间持续响应取消与截止时间。
+ */
+internal class EmbeddedApiHostPacer(
+    private val minGapMs: Long = DEFAULT_MIN_GAP_MS,
+    private val nowNanos: () -> Long = System::nanoTime,
+    private val sleepFn: (Long) -> Unit = Thread::sleep,
+) {
+    private class HostGate {
+        val lock = java.util.concurrent.locks.ReentrantLock(true)
+        var lastFinishedNanos: Long = 0L
+    }
+
+    private val gates = java.util.concurrent.ConcurrentHashMap<String, HostGate>()
+
+    fun <T> withHostPermit(host: String, call: okhttp3.Call, block: () -> T): T {
+        val gate = gates.computeIfAbsent(host.lowercase()) { HostGate() }
+        while (true) {
+            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
+                throw IOException("Canceled")
+            }
+            val acquired = try {
+                gate.lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted", interrupted)
+            }
+            if (acquired) break
+        }
+        try {
+            if (minGapMs > 0L && gate.lastFinishedNanos > 0L) {
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
+                var remainingMs = minGapMs - elapsedMs
+                while (remainingMs > 0L) {
+                    if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
+                        throw IOException("Canceled")
+                    }
+                    val slice = minOf(remainingMs, LOCK_POLL_MS)
+                    try {
+                        sleepFn(slice)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Interrupted", interrupted)
+                    }
+                    val updatedElapsed = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
+                    remainingMs = minGapMs - updatedElapsed
+                }
+            }
+            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
+                throw IOException("Canceled")
+            }
+            return block()
+        } finally {
+            gate.lastFinishedNanos = nowNanos()
+            gate.lock.unlock()
+        }
+    }
+
+    companion object {
+        internal const val DEFAULT_MIN_GAP_MS = 180L
+        private const val LOCK_POLL_MS = 50L
+    }
+}
+
+/**
+ * 仅对幂等读请求（GET / HEAD）执行重试，绝不重放 POST / PUT / DELETE / PATCH 等写操作
+ * （如收藏切换、发表评论、签到），避免响应丢失时把服务端状态来回翻转。
+ *
+ * 针对后端单域名突发限流返回空体 HTTP 500 的特征：
+ * 1. 重试之间执行指数退避 + 随机抖动（默认 300ms -> 700ms -> 1400ms），避免 0ms 连发二次撞墙；
+ * 2. 对无会话亲和性要求的公开读接口（如 /album、/forum），遇到 5xx / 网络失败时切到备用健康域名重试。
+ */
+internal class IdempotentReadRetryInterceptor(
+    private val maxRetries: Int = 3,
+    private val backoffScheduleMs: LongArray = DEFAULT_BACKOFF_MS,
+    private val jitterMaxMs: Long = DEFAULT_JITTER_MAX_MS,
+    private val alternateHostsProvider: (failedHost: String) -> List<String> = { emptyList() },
+    private val canSwitchHost: (Request) -> Boolean = ::isPublicReadableApiRequest,
+    private val sleepFn: (Long) -> Unit = Thread::sleep,
+    private val jitterProvider: (Long) -> Long = { bound ->
+        if (bound <= 0L) 0L else java.util.concurrent.ThreadLocalRandom.current().nextLong(bound + 1L)
+    },
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val originalRequest = chain.request()
+        if (!isIdempotentReadMethod(originalRequest.method) || maxRetries <= 0) {
+            return chain.proceed(originalRequest)
+        }
+        var currentRequest = originalRequest
+        val triedHosts = mutableSetOf(originalRequest.url.host.lowercase())
+        var attempt = 0
+        var lastError: IOException? = null
+        while (attempt <= maxRetries) {
+            if (chain.call().isCanceled() || EmbeddedRequestControlScope.isStopped()) {
+                throw lastError ?: IOException("Canceled")
+            }
+            var shouldFailoverHost = false
+            var forceFreshConnection = false
+            try {
+                val response = chain.proceed(currentRequest)
+                if (
+                    !shouldRetryStatus(response.code) ||
+                    attempt == maxRetries ||
+                    EmbeddedRequestControlScope.isStopped()
+                ) {
+                    return response
+                }
+                forceFreshConnection = response.code == HTTP_MISDIRECTED_REQUEST
+                shouldFailoverHost = response.code == HTTP_MISDIRECTED_REQUEST || response.code in 500..599
+                response.close()
+            } catch (error: IOException) {
+                if (
+                    chain.call().isCanceled() ||
+                    attempt == maxRetries ||
+                    EmbeddedRequestControlScope.isStopped()
+                ) {
+                    throw error
+                }
+                lastError = error
+                shouldFailoverHost = true
+            }
+
+            val nextHost = if (shouldFailoverHost && canSwitchHost(originalRequest)) {
+                alternateHostsProvider(currentRequest.url.host)
+                    .firstOrNull { it.lowercase() !in triedHosts }
+            } else {
+                null
+            }
+            if (nextHost != null || forceFreshConnection) {
+                val builder = currentRequest.newBuilder().removeHeader("Host")
+                if (nextHost != null) {
+                    triedHosts.add(nextHost.lowercase())
+                    builder.url(currentRequest.url.newBuilder().host(nextHost).build())
+                }
+                if (forceFreshConnection) {
+                    builder.header("Connection", "close")
+                }
+                currentRequest = builder.build()
+            }
+
+            // 切到新域名仍保留轻量退避，留在同域名时按完整退避等待限流窗口恢复。
+            val baseDelay = computeBackoffMs(attempt, switchedHost = nextHost != null)
+            if (baseDelay > 0L) {
+                sleepCancellably(baseDelay, chain.call())
+            }
+            attempt++
+        }
+        throw lastError ?: IOException("Request failed after retries")
+    }
+
+    private fun computeBackoffMs(attempt: Int, switchedHost: Boolean): Long {
+        if (backoffScheduleMs.isEmpty()) return 0L
+        val base = backoffScheduleMs[attempt.coerceAtMost(backoffScheduleMs.lastIndex)]
+        val effectiveBase = if (switchedHost) minOf(base, SWITCH_HOST_MAX_BACKOFF_MS) else base
+        val jitter = if (jitterMaxMs > 0L && effectiveBase > 0L) jitterProvider(jitterMaxMs) else 0L
+        return effectiveBase + jitter
+    }
+
+    private fun sleepCancellably(totalMs: Long, call: okhttp3.Call) {
+        var remaining = totalMs
+        while (remaining > 0L) {
+            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
+                throw IOException("Canceled")
+            }
+            val slice = minOf(remaining, 50L)
+            try {
+                sleepFn(slice)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted", interrupted)
+            }
+            remaining -= slice
+        }
+    }
+
+    companion object {
+        internal val DEFAULT_BACKOFF_MS = longArrayOf(300L, 700L, 1400L)
+        internal const val DEFAULT_JITTER_MAX_MS = 120L
+        private const val SWITCH_HOST_MAX_BACKOFF_MS = 200L
+
+        private val FAILOVER_READ_PATHS = setOf(
+            "/album",
+            "/forum",
+            "/chapter",
+            "/comic_read",
+            "/search",
+            "/promote",
+            "/promote_list",
+            "/latest",
+            "/categories",
+            "/categories/filter",
+            "/week",
+            "/week/filter",
+            "/hot_tags",
+            "/random_recommend",
+            "/serialization",
+            "/setting",
+            // 收藏夹与历史记录读接口同样会命中单域名 5xx 限流；切域仅在 500..599 / IOException 时触发，
+            // 401 绝不切域，仍走原有鉴权恢复链路。
+            "/favorite",
+            "/favorite_folder",
+            "/watch_list",
+        )
+
+        internal fun isIdempotentReadMethod(method: String): Boolean {
+            return method.equals("GET", ignoreCase = true) ||
+                method.equals("HEAD", ignoreCase = true)
+        }
+
+        internal fun isPublicReadableApiRequest(request: Request): Boolean {
+            if (!request.url.isHttps || !isIdempotentReadMethod(request.method)) return false
+            val path = request.url.encodedPath.trimEnd('/')
+            return path in FAILOVER_READ_PATHS
+        }
+
+        private const val HTTP_MISDIRECTED_REQUEST = 421
+
+        private fun shouldRetryStatus(code: Int): Boolean =
+            code == 403 || code == HTTP_MISDIRECTED_REQUEST || code in 500..599
     }
 }
 

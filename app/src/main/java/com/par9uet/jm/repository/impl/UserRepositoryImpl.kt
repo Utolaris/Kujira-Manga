@@ -26,11 +26,21 @@ import io.github.jukomu.jmcomic.api.model.ForumQuery
 import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
 import io.github.jukomu.jmcomic.api.model.JmCategoryMeta
 import io.github.jukomu.jmcomic.api.model.JmComment
+import com.google.gson.JsonParser
+import com.par9uet.jm.core.network.OfficialApiSignature
+import io.github.jukomu.jmcomic.api.exception.ResponseException
+import io.github.jukomu.jmcomic.api.model.JmDailyCheckInRecordItem
 import io.github.jukomu.jmcomic.api.model.JmDailyCheckInStatus
 import io.github.jukomu.jmcomic.api.model.JmUserInfo
+import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
+import io.github.jukomu.jmcomic.core.constant.JmConstants
+import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool
 import kotlinx.coroutines.CancellationException
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.MultipartBody
+import okhttp3.Request
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -216,10 +226,11 @@ class UserRepositoryImpl(
 
     override suspend fun signIn(userId: Int, dailyId: Int): NetWorkResult<ActionResult> {
         return safeEmbeddedCall("内置 API 签到失败") {
-            authenticatedEmbeddedClient.withClient { client ->
-                client.doDailyCheckin(userId.toString(), dailyId.toString())
-            }
-            ActionResult(isSuccess = true, message = "签到成功")
+            requireNotNull(
+                authenticatedEmbeddedClient.withClient { client ->
+                    executeDailyCheckIn(client, userId.toString(), dailyId.toString())
+                }
+            )
         }
     }
 
@@ -290,17 +301,157 @@ class UserRepositoryImpl(
             sevenDaysExp = sevenDaysExp.toIntOrNull() ?: 0,
             eventName = eventName,
             currentProgress = currentProgress,
-            dateMap = record.flatten()
-                .map { item ->
-                    SignInData.SignInDataDateMapValue(
-                        isSign = item.signed ?: false,
-                        hasExtraBonus = item.bonus,
-                    )
-                }
-                .foldIndexed(mutableMapOf<Int, SignInData.SignInDataDateMapValue>()) { index, acc, item ->
-                    acc[index + 1] = item
-                    acc
-                },
+            dateMap = parseDailyCheckInDateMap(record),
         )
     }
+}
+
+internal fun parseDailyCheckInDateMap(
+    record: List<List<JmDailyCheckInRecordItem>>,
+): Map<Int, SignInData.SignInDataDateMapValue> {
+    val items = record.flatten()
+    val byDate = linkedMapOf<Int, SignInData.SignInDataDateMapValue>()
+    var parsedAnyDate = false
+    for (item in items) {
+        val day = parseSignInDayOfMonth(item.date)
+        if (day != null) {
+            parsedAnyDate = true
+            byDate[day] = SignInData.SignInDataDateMapValue(
+                isSign = item.signed ?: false,
+                hasExtraBonus = item.bonus,
+            )
+        }
+    }
+    if (parsedAnyDate) return byDate
+    return items.foldIndexed(linkedMapOf()) { index, acc, item ->
+        acc[index + 1] = SignInData.SignInDataDateMapValue(
+            isSign = item.signed ?: false,
+            hasExtraBonus = item.bonus,
+        )
+        acc
+    }
+}
+
+internal fun parseSignInDayOfMonth(rawDate: String?): Int? {
+    val trimmed = rawDate?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    val dayToken = trimmed.substringAfterLast('-').substringAfterLast('/')
+    return dayToken.toIntOrNull()?.takeIf { it in 1..31 }
+}
+
+internal fun isAlreadySignedInMessage(message: String): Boolean {
+    return message.contains("已签到") ||
+        message.contains("已簽到") ||
+        message.contains("已经签到") ||
+        message.contains("已經簽到")
+}
+
+internal fun isExplicitSignInFailureMessage(message: String): Boolean {
+    return message.contains("失败") ||
+        message.contains("失敗") ||
+        message.contains("错误") ||
+        message.contains("錯誤") ||
+        message.contains("无效") ||
+        message.contains("無效") ||
+        message.contains("异常") ||
+        message.contains("異常") ||
+        message.contains("未登录") ||
+        message.contains("未登錄") ||
+        message.contains("请先登录") ||
+        message.contains("請先登錄")
+}
+
+internal fun parseDailyCheckInActionResult(decodedJson: String): ActionResult {
+    val obj = runCatching { JsonParser.parseString(decodedJson).asJsonObject }.getOrNull()
+        ?: throw ResponseException("签到响应格式无效", 200)
+    val msg = obj.get("msg")?.takeUnless { it.isJsonNull }?.asString.orEmpty().trim()
+    val statusElement = obj.get("status")?.takeUnless { it.isJsonNull }
+    val explicitFailureStatus = statusElement?.isJsonPrimitive == true && (
+        (statusElement.asJsonPrimitive.isBoolean && !statusElement.asBoolean) ||
+            statusElement.asString.equals("false", ignoreCase = true) ||
+            statusElement.asString.equals("fail", ignoreCase = true) ||
+            statusElement.asString.equals("error", ignoreCase = true) ||
+            statusElement.asString == "0"
+        )
+    if (isAlreadySignedInMessage(msg)) {
+        return ActionResult(isSuccess = false, message = msg)
+    }
+    if (explicitFailureStatus || isExplicitSignInFailureMessage(msg)) {
+        throw ResponseException(msg.ifBlank { "签到失败" }, 200)
+    }
+    val hasValidReward = listOf("coin", "exp").any { key ->
+        val reward = obj.get(key)?.takeUnless { it.isJsonNull } ?: return@any false
+        reward.isJsonPrimitive && reward.asString.trim().isNotEmpty()
+    }
+    val hasExplicitSuccessSignal = msg.contains("成功") ||
+        (statusElement?.isJsonPrimitive == true && (
+            (statusElement.asJsonPrimitive.isBoolean && statusElement.asBoolean) ||
+                statusElement.asString.equals("true", ignoreCase = true) ||
+                statusElement.asString.equals("ok", ignoreCase = true) ||
+                statusElement.asString.equals("success", ignoreCase = true) ||
+                statusElement.asString == "1"
+            )) ||
+        hasValidReward
+    if (!hasExplicitSuccessSignal) {
+        throw ResponseException(msg.ifBlank { "签到结果未确认" }, 200)
+    }
+    return ActionResult(isSuccess = true, message = msg.ifBlank { "签到成功" })
+}
+
+internal fun parseDailyCheckInEnvelope(
+    responseText: String,
+    timestamp: String,
+    httpCode: Int,
+): ActionResult {
+    val envelope = runCatching { JsonParser.parseString(responseText).asJsonObject }.getOrNull()
+        ?: throw ResponseException("HTTP $httpCode, error message: $responseText", httpCode)
+    val code = envelope.get("code")?.takeUnless { it.isJsonNull }?.asInt
+    if (code != 200) {
+        throw ResponseException("HTTP $httpCode, error message: $responseText", httpCode)
+    }
+    val dataElement = envelope.get("data")?.takeUnless { it.isJsonNull }
+        ?: throw ResponseException("签到响应缺少 data 字段", httpCode)
+    if (dataElement.isJsonObject) {
+        return parseDailyCheckInActionResult(dataElement.toString())
+    }
+    val encoded = dataElement.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
+    if (encoded.isBlank()) {
+        throw ResponseException("签到响应 data 为空", httpCode)
+    }
+    for (secret in listOf(OfficialApiSignature.SECRET, OfficialApiSignature.FALLBACK_SECRET)) {
+        val decoded = runCatching { JmCryptoTool.decryptApiResponse(encoded, timestamp, secret) }.getOrNull()
+        if (!decoded.isNullOrBlank()) {
+            val isJsonObject = runCatching { JsonParser.parseString(decoded).isJsonObject }.getOrDefault(false)
+            if (isJsonObject) {
+                return parseDailyCheckInActionResult(decoded)
+            }
+        }
+    }
+    throw ResponseException("签到响应解密失败", httpCode)
+}
+
+private fun executeDailyCheckIn(
+    client: JmApiClient,
+    userId: String,
+    dailyId: String,
+): ActionResult {
+    val url = HttpUrl.Builder()
+        .scheme("https")
+        .host(JmConstants.PLACEHOLDER_HOST)
+        .addPathSegment("daily_chk")
+        .build()
+    val timestamp = (System.currentTimeMillis() / 1000).toString()
+    val body = MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("user_id", userId)
+        .addFormDataPart("daily_id", dailyId)
+        .build()
+    val request = Request.Builder()
+        .url(url)
+        .header("Token", OfficialApiSignature.token(timestamp))
+        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+        .post(body)
+        .build()
+    val response = client.executeRequest(request)
+    return parseDailyCheckInEnvelope(response.text, timestamp, response.httpCode)
 }

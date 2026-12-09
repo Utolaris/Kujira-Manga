@@ -18,6 +18,7 @@ import com.par9uet.jm.favorites.usecase.CollectFavorite
 import com.par9uet.jm.favorites.usecase.CreateFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DeleteFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DownloadSelectedFavorites
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
 import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.ObserveLocalFavorite
 import com.par9uet.jm.favorites.usecase.RenameFavoriteFolder
@@ -52,6 +53,7 @@ val favoriteModule = module {
     worker { com.par9uet.jm.worker.LocalModeExitWorker(get(), get(), get()) }
     single { UncollectFavorites(get(), get(), get(), get(), get(), get()) }
     single { CollectFavorite(get(), get(), get(), get(), get(), get()) }
+    single { LoadFavoriteFolderChoices(get(), get(), get(), get()) }
     single { com.par9uet.jm.favorites.usecase.SyncLocalModeFavoritesOnExit(get(), get(), get(), get()) }
     single { MoveFavorites(get(), get(), get(), get(), get()) }
     single { CreateFavoriteFolder(get(), get(), get(), get()) }
@@ -90,6 +92,7 @@ val favoriteModule = module {
     viewModel {
         FavoritesViewModel(
             get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+            loadFavoriteFolderChoices = get(),
         )
     }
 }

@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.RenderNode
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.descendants
@@ -31,6 +33,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -108,7 +112,7 @@ class GlassCaptureHostSettleTest {
             val bitmap = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888)
             try {
                 for (tint in listOf(Color.WHITE, Color.BLACK)) {
-                    view.setColors(GlassSurfaceColors(tint, Color.TRANSPARENT, Color.TRANSPARENT, Color.TRANSPARENT))
+                    view.setColors(GlassSurfaceColors(tint, Color.TRANSPARENT, Color.TRANSPARENT))
                     bitmap.eraseColor(Color.TRANSPARENT)
                     view.draw(Canvas(bitmap))
                     val top = bitmap.getPixel(150, 50)
@@ -132,16 +136,41 @@ class GlassCaptureHostSettleTest {
         org.junit.Assume.assumeTrue("Native blur capture requires API 31", android.os.Build.VERSION.SDK_INT >= 31)
         startHost()
         waitForCapture()
+        compose.waitForIdle()
 
-        startDrawObserver()
-        Thread.sleep(700)
-        val firstSample = drawCount.get()
-        Thread.sleep(1500)
-        val drift = drawCount.get() - firstSample
-        observing = false
-
-        // A settled static screen draws ~0 frames; the old loop produced one per frame.
-        assertTrue("静态 UI 在 1.5s 内仍重绘 $drift 次（first=$firstSample），捕获循环未收敛", drift <= 3)
+        val listener = ViewTreeObserver.OnDrawListener {
+            if (observing) drawCount.incrementAndGet()
+        }
+        val settled = CountDownLatch(1)
+        val vsyncFrames = 45
+        compose.runOnUiThread {
+            compose.activity.window.decorView.viewTreeObserver.addOnDrawListener(listener)
+            drawCount.set(0)
+            observing = true
+            var remaining = vsyncFrames
+            val choreographer = Choreographer.getInstance()
+            val callback = object : Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (--remaining <= 0) {
+                        settled.countDown()
+                    } else {
+                        choreographer.postFrameCallback(this)
+                    }
+                }
+            }
+            choreographer.postFrameCallback(callback)
+        }
+        try {
+            assertTrue("VSync observation timed out", settled.await(5, TimeUnit.SECONDS))
+            val drift = drawCount.get()
+            // A settled static screen draws ~0 frames; the old loop produced one per frame.
+            assertTrue("静态 UI 在 $vsyncFrames 帧内仍重绘 $drift 次，捕获循环未收敛", drift <= 3)
+        } finally {
+            observing = false
+            compose.runOnUiThread {
+                compose.activity.window.decorView.viewTreeObserver.removeOnDrawListener(listener)
+            }
+        }
     }
 
     @Test
@@ -185,13 +214,6 @@ class GlassCaptureHostSettleTest {
                     },
                 )
             }
-        }
-    }
-
-    private fun startDrawObserver() {
-        observing = true
-        compose.activity.window.decorView.viewTreeObserver.addOnDrawListener {
-            if (observing) drawCount.incrementAndGet()
         }
     }
 

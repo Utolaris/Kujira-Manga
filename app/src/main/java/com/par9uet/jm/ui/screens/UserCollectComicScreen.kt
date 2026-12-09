@@ -23,7 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import com.par9uet.jm.core.performLongPressHaptic
+import com.par9uet.jm.core.performTickHaptic
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -52,7 +55,9 @@ internal fun UserCollectComicScreen(
     pullDownState: PullDownActionState = rememberPullDownActionState(),
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
+    startContentPadding: Dp = 14.dp,
 ) {
+    val view = LocalView.current
     val favoritesState by favoritesViewModel.gridUiState.collectAsState()
     val collectComicLazyPagingItems = favoritesViewModel.collectComicPager.collectAsLazyPagingItems()
     val selectedFolderId = favoritesState.selectedFolderId
@@ -125,7 +130,7 @@ internal fun UserCollectComicScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Top),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(
-                start = 14.dp,
+                start = startContentPadding,
                 top = topContentPadding + pullRevealPadding + 14.dp,
                 end = 14.dp,
                 bottom = 14.dp + bottomContentPadding,
@@ -137,9 +142,11 @@ internal fun UserCollectComicScreen(
                 editing = collectEditState.editing,
                 selected = comic.id in collectEditState.selectedComicIds,
                 onLongClick = {
+                    if (collectEditState.editing) view.performTickHaptic() else view.performLongPressHaptic()
                     favoritesViewModel.onIntent(FavoritesIntent.ComicLongPressed(comic.id))
                 },
                 onToggleSelected = {
+                    view.performTickHaptic()
                     favoritesViewModel.onIntent(FavoritesIntent.ComicSelectionToggled(comic.id))
                 },
             )

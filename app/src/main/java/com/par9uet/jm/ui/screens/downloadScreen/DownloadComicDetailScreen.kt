@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Refresh
@@ -114,6 +116,7 @@ fun DownloadComicDetailScreen(
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val wideLayout = tabletEnabled && useDetailColumns(true, windowWidth, windowHeight)
+    val useSplitBottomBar = com.par9uet.jm.ui.screens.useSplitTabletBottomBar(tabletEnabled, windowWidth)
     val openExportDialog: () -> Unit = {
         exportViewModel.selectChapters(detailState.completeItems.map { it.id }.toSet())
         activeDialog = DownloadDetailDialog.ExportChapter
@@ -121,8 +124,11 @@ fun DownloadComicDetailScreen(
     val openReadChapterDialog: () -> Unit = {
         activeDialog = DownloadDetailDialog.ReadChapter
     }
-    val readFirstComplete: () -> Unit = {
-        mainNavController.navigate("localComicRead/${detailState.completeItems.first().id}")
+    val readPrimary: () -> Unit = {
+        val targetChapterId = detailState.primaryReadChapterId
+        if (targetChapterId != null) {
+            mainNavController.navigate("localComicRead/$targetChapterId")
+        }
     }
     // 底部悬浮玻璃操作条（对齐漫画详情页的观感：悬浮 + 高斯模糊，非通栏底栏）
     val navigationBarInset = with(LocalDensity.current) {
@@ -169,8 +175,8 @@ fun DownloadComicDetailScreen(
             }
         } else null,
         overlayContent = {
-            // Phones keep a single bar; both tablet orientations retain the same two groups.
-            if (detailState.found && detailState.canRead && !tabletEnabled) {
+            // 手机或平板极窄分屏保持单条底栏，确保按钮宽度与热区充足。
+            if (detailState.found && detailState.canRead && !useSplitBottomBar) {
                 GlassSurface(
                     surfaceId = "download-detail-actions",
                     modifier = Modifier
@@ -185,23 +191,25 @@ fun DownloadComicDetailScreen(
                     DownloadDetailBottomActions(
                         modifier = Modifier.fillMaxSize(),
                         isMultiChapter = detailState.isMultiChapter,
+                        hasReadHistory = detailState.hasReadHistory,
                         exporting = exporting,
                         onExport = openExportDialog,
                         onSelectChapter = openReadChapterDialog,
-                        onRead = readFirstComplete,
+                        onRead = readPrimary,
                     )
                 }
             }
-            // The native glass surfaces stay anchored to the current viewport edges.
-            if (detailState.found && detailState.canRead && tabletEnabled) {
+            // 宽窗口平板分左右两组悬浮玻璃底栏。
+            if (detailState.found && detailState.canRead && useSplitBottomBar) {
                 DownloadDetailTabletActions(
                     modifier = Modifier.fillMaxSize().padding(bottom = detailBarBottomPadding),
                     barHeight = detailBarHeight,
                     isMultiChapter = detailState.isMultiChapter,
+                    hasReadHistory = detailState.hasReadHistory,
                     exporting = exporting,
                     onExport = openExportDialog,
                     onSelectChapter = openReadChapterDialog,
-                    onRead = readFirstComplete,
+                    onRead = readPrimary,
                 )
             }
             when (activeDialog) {
@@ -209,7 +217,7 @@ fun DownloadComicDetailScreen(
                     ChapterSingleSelectDialog(
                         title = "选择缓存章节",
                         chapters = detailState.readableChapters,
-                        currentChapterId = null,
+                        currentChapterId = detailState.lastReadChapterId,
                         onDismiss = { activeDialog = null },
                         onSelect = { chapter ->
                             activeDialog = null
@@ -369,6 +377,30 @@ fun DownloadComicDetailScreen(
                             progress = { animatedProgress },
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        FilledTonalButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { viewModel.pauseDownload() },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Pause,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                            Text("暂停下载")
+                        }
+                    }
+                }
+                if (detailState.isPaused) {
+                    FilledTonalButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.resumeDownload() },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        Text("继续下载")
                     }
                 }
                 if (detailState.hasError) {
@@ -457,6 +489,7 @@ private enum class DownloadDetailDialog {
 private fun DownloadDetailBottomActions(
     modifier: Modifier,
     isMultiChapter: Boolean,
+    hasReadHistory: Boolean,
     exporting: Boolean,
     onExport: () -> Unit,
     onSelectChapter: () -> Unit,
@@ -472,7 +505,7 @@ private fun DownloadDetailBottomActions(
             contentPadding = PaddingValues(horizontal = 8.dp),
             onClick = onRead
         ) {
-            Text(if (isMultiChapter) "阅读" else "阅读缓存")
+            Text(if (hasReadHistory) "继续阅读" else if (isMultiChapter) "阅读" else "阅读缓存")
         }
         if (isMultiChapter) {
             Button(
@@ -513,6 +546,7 @@ private fun DownloadDetailTabletActions(
     modifier: Modifier = Modifier,
     barHeight: Dp,
     isMultiChapter: Boolean,
+    hasReadHistory: Boolean,
     exporting: Boolean,
     onExport: () -> Unit,
     onSelectChapter: () -> Unit,
@@ -538,7 +572,7 @@ private fun DownloadDetailTabletActions(
                 onClick = onRead,
                 shape = CircleShape,
             ) {
-                Text(if (isMultiChapter) "阅读" else "阅读缓存")
+                Text(if (hasReadHistory) "继续阅读" else if (isMultiChapter) "阅读" else "阅读缓存")
             }
         }
         GlassSurface(

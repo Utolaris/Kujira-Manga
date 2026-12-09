@@ -83,6 +83,20 @@ internal fun tabletDetailCoverWidth(
  * `containerSize` 在首帧测量之前是 0，此时既不判定也不写盘——否则会把"宽度未知"
  * 固化成"手机"，且再也回不来。
  */
+/**
+ * 判断当前设备/窗口是否属于平板形态。
+ *
+ * 除窗口宽度 >= 700dp 外，同时兼容 8 寸小平板竖屏（短边 >= 600dp）及分屏启动场景
+ * （系统 `smallestScreenWidthDp >= 600`），避免首次在竖屏或分屏打开时被永久落盘为手机模式。
+ */
+internal fun isTabletDeviceViewport(
+    widthDp: Dp,
+    heightDp: Dp,
+    smallestScreenWidthDp: Int = 0,
+): Boolean = widthDp >= TabletLayoutMinWidth ||
+    smallestScreenWidthDp >= 600 ||
+    (widthDp > 0.dp && heightDp > 0.dp && minOf(widthDp, heightDp) >= 600.dp)
+
 @Composable
 internal fun ProvideTabletLayout(
     tabletLayoutEnabled: Boolean?,
@@ -90,12 +104,20 @@ internal fun ProvideTabletLayout(
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
-    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val containerSize = LocalWindowInfo.current.containerSize
+    val containerWidthPx = containerSize.width
+    val containerHeightPx = containerSize.height
     // containerSize 是像素，必须过密度换算；写成 containerSize.width.dp 会把像素当 dp。
-    val detected = containerWidthPx > 0 &&
-        with(density) { containerWidthPx.toDp() } >= TabletLayoutMinWidth
-    LaunchedEffect(tabletLayoutEnabled, containerWidthPx) {
-        // 只有手机侧自动落盘；平板侧留给询问弹窗 / 设置开关，避免静默开启。
+    val widthDp = with(density) { containerWidthPx.toDp() }
+    val heightDp = with(density) { containerHeightPx.toDp() }
+    val detected = containerWidthPx > 0 && isTabletDeviceViewport(
+        widthDp = widthDp,
+        heightDp = heightDp,
+        smallestScreenWidthDp = configuration.smallestScreenWidthDp,
+    )
+    LaunchedEffect(tabletLayoutEnabled, containerWidthPx, containerHeightPx, detected) {
+        // 只有明确判定为手机时自动落盘；平板（含竖屏/分屏）留给询问弹窗或设置开关。
         if (tabletLayoutEnabled == null && containerWidthPx > 0 && !detected) {
             onSeedTabletLayout(false)
         }

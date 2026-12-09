@@ -37,8 +37,6 @@ data class GlassMaterialStyle(
     val softLevel: Int = 84,
     val tintAlpha: Float = 0.76f,
     val borderWidth: Dp = 0.4.dp,
-    val shadowRadius: Dp = 2.667.dp,
-    val shadowDy: Dp = 0.85.dp,
 ) {
     companion object {
         /** 其它界面共用的高斯模糊半径。 */
@@ -92,8 +90,6 @@ data class GlassStyle(
     val blurRadius: Dp get() = material.blurRadius
     val tintAlpha: Float get() = material.tintAlpha
     val borderWidth: Dp get() = material.borderWidth
-    val shadowRadius: Dp get() = material.shadowRadius
-    val shadowDy: Dp get() = material.shadowDy
 
     companion object {
         val Default = GlassStyle()

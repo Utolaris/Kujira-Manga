@@ -26,7 +26,6 @@ internal data class GlassSurfaceColors(
     val tint: Int,
     val topStroke: Int,
     val bottomStroke: Int,
-    val shadow: Int,
 )
 
 /**
@@ -43,7 +42,9 @@ internal class GlassBackdropView(
     private val density = resources.displayMetrics.density
     private val surfaceRect = RectF()
     private val glassPath = Path()
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ambientShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val outerShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val edgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val frostedPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val topStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -57,7 +58,6 @@ internal class GlassBackdropView(
         tint = Color.TRANSPARENT,
         topStroke = Color.TRANSPARENT,
         bottomStroke = Color.TRANSPARENT,
-        shadow = Color.TRANSPARENT,
     )
     private var source: GlassCaptureSource? = null
     private var sourceView: View? = null
@@ -75,7 +75,6 @@ internal class GlassBackdropView(
         isClickable = false
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        shadowPaint.style = Paint.Style.FILL
         tintPaint.style = Paint.Style.FILL
         updatePaintMetrics()
     }
@@ -127,7 +126,10 @@ internal class GlassBackdropView(
         tintPaint.color = colors.tint
         topStrokePaint.color = colors.topStroke
         bottomStrokePaint.color = colors.bottomStroke
-        shadowPaint.color = Color.argb(1, 0, 0, 0)
+        val shadowBase = Color.argb(1, 0, 0, 0)
+        ambientShadowPaint.color = shadowBase
+        outerShadowPaint.color = shadowBase
+        edgeShadowPaint.color = shadowBase
         updatePaintMetrics()
         invalidate()
     }
@@ -143,7 +145,10 @@ internal class GlassBackdropView(
         updateGeometryIfNeeded()
         if (surfaceRect.isEmpty) return
 
-        canvas.drawRoundRect(surfaceRect, cornerRadiusPx(), cornerRadiusPx(), shadowPaint)
+        val radius = cornerRadiusPx()
+        canvas.drawRoundRect(surfaceRect, radius, radius, ambientShadowPaint)
+        canvas.drawRoundRect(surfaceRect, radius, radius, outerShadowPaint)
+        canvas.drawRoundRect(surfaceRect, radius, radius, edgeShadowPaint)
 
         val sharedSource = source
         val canAttempt = canAttemptNativeRender()
@@ -237,8 +242,8 @@ internal class GlassBackdropView(
         val padding = style.material.blurRadiusPx()
         val captureLeftInSurface = -padding
         val captureTopInSurface = -padding
-        val captureWidth = max(1, ceil(surfaceRect.width() + padding * 2f).toInt())
-        val captureHeight = max(1, ceil(surfaceRect.height() + padding * 2f).toInt())
+        val captureWidth = max(1, ceil((surfaceRect.width() + padding * 2f) * BackdropDownsampleScale).toInt())
+        val captureHeight = max(1, ceil((surfaceRect.height() + padding * 2f) * BackdropDownsampleScale).toInt())
 
         val sourceLocation = IntArray(2)
         val surfaceLocation = IntArray(2)
@@ -256,8 +261,9 @@ internal class GlassBackdropView(
                 sourceLeft = captureLeftInSource,
                 sourceTop = captureTopInSource,
                 sourceNode = sharedSource.renderNode,
-                padding = padding,
-                corner = cornerRadiusPx(),
+                padding = padding * BackdropDownsampleScale,
+                corner = cornerRadiusPx() * BackdropDownsampleScale,
+                downsampleScale = BackdropDownsampleScale,
             )
             // The region references the shared RenderNode, so new source content is visible
             // automatically. Re-record this transform only when geometry/source/style changes.
@@ -294,9 +300,11 @@ internal class GlassBackdropView(
     private fun drawNativeBackdrop(canvas: Canvas) {
         val nativeState = nativeRenderState ?: return
         val padding = style.material.blurRadiusPx()
+        val upscale = 1f / BackdropDownsampleScale
         canvas.withSave {
             clipPath(glassPath)
             translate(-padding, -padding)
+            scale(upscale, upscale)
             drawRenderNode(nativeState.renderNode)
         }
     }
@@ -316,14 +324,35 @@ internal class GlassBackdropView(
 
     private fun updatePaintMetrics() {
         val material = style.material
-        val strokeWidth = material.borderWidth.value * density
+        val dark = isDarkTint()
+        val strokeScale = if (material.effect == com.par9uet.jm.data.models.GlassEffect.Soft) {
+            if (dark) 0.75f else 1.25f
+        } else {
+            1f
+        }
+        val strokeWidth = material.borderWidth.value * density * strokeScale
         topStrokePaint.strokeWidth = strokeWidth
         bottomStrokePaint.strokeWidth = strokeWidth
-        shadowPaint.setShadowLayer(
-            material.shadowRadius.value * density,
+
+        val tokens = softGlassShadowTokens(dark)
+        val offsetY = tokens.offsetY.value * density
+        ambientShadowPaint.setShadowLayer(
+            tokens.ambientRadius.value * density,
             0f,
-            material.shadowDy.value * density,
-            colors.shadow,
+            offsetY,
+            Color.argb((tokens.ambientAlpha * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
+        )
+        outerShadowPaint.setShadowLayer(
+            tokens.outerRadius.value * density,
+            0f,
+            offsetY,
+            Color.argb((tokens.outerAlpha * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
+        )
+        edgeShadowPaint.setShadowLayer(
+            tokens.edgeRadius.value * density,
+            0f,
+            offsetY,
+            Color.argb((tokens.edgeAlpha * 255f).toInt().coerceIn(0, 255), 0, 0, 0),
         )
     }
 
@@ -347,6 +376,7 @@ internal class GlassBackdropView(
         private var height = 0
         private var padding = 0f
         private var corner = 0f
+        private var downsampleScale = BackdropDownsampleScale
 
         init { renderNode.setClipToBounds(true) }
 
@@ -358,23 +388,51 @@ internal class GlassBackdropView(
         }
 
         private fun updateEffect() {
-            renderNode.setRenderEffect(createGlassRenderEffect(material, dark, density,
-                width.toFloat(), height.toFloat(), padding, corner))
+            renderNode.setRenderEffect(
+                createGlassRenderEffect(
+                    material = material,
+                    dark = dark,
+                    density = density * downsampleScale,
+                    width = width.toFloat(),
+                    height = height.toFloat(),
+                    padding = padding,
+                    cornerRadius = corner,
+                ),
+            )
         }
 
-        fun record(width: Int, height: Int, sourceLeft: Float, sourceTop: Float,
-                   sourceNode: android.graphics.RenderNode, padding: Float, corner: Float) {
-            if (this.width != width || this.height != height || this.padding != padding || this.corner != corner) {
+        fun record(
+            width: Int,
+            height: Int,
+            sourceLeft: Float,
+            sourceTop: Float,
+            sourceNode: android.graphics.RenderNode,
+            padding: Float,
+            corner: Float,
+            downsampleScale: Float,
+        ) {
+            if (
+                this.width != width ||
+                this.height != height ||
+                this.padding != padding ||
+                this.corner != corner ||
+                this.downsampleScale != downsampleScale
+            ) {
                 this.width = width
                 this.height = height
                 this.padding = padding
                 this.corner = corner
+                this.downsampleScale = downsampleScale
                 updateEffect()
             }
             renderNode.setPosition(0, 0, width, height)
             val recordingCanvas = renderNode.beginRecording(width, height)
             try {
-                recordingCanvas.withTranslation(-sourceLeft, -sourceTop) { drawRenderNode(sourceNode) }
+                recordingCanvas.save()
+                recordingCanvas.scale(downsampleScale, downsampleScale)
+                recordingCanvas.translate(-sourceLeft, -sourceTop)
+                recordingCanvas.drawRenderNode(sourceNode)
+                recordingCanvas.restore()
             } finally { renderNode.endRecording() }
         }
     }
@@ -390,6 +448,8 @@ internal class GlassBackdropView(
     }
 
     private companion object {
+        /** 强模糊背景做 0.5x 线性下采样（像素量降为 1/4），显著减轻 GPU 填充率开销，前景文字保持原分辨率。 */
+        const val BackdropDownsampleScale = 0.5f
         const val RetryBackoffStepMs = 250L
         const val RetryBackoffMaxMs = 2_000L
     }

@@ -17,11 +17,13 @@ import kotlinx.coroutines.withContext
 internal class VisibleCoverDecoderFactory(
     private val thumbnailCache: CoverThumbnailCache? = null,
 ) : Decoder.Factory {
-    // Disk hits decode up to 3 in parallel with zero frame-wait when idle; scrolling retains
-    // per-frame publication pacing to keep fling frame times smooth.
+    // Disk hits decode up to 3 in parallel with zero frame-wait when idle; scrolling tightens
+    // disk decode concurrency to 1 and retains per-frame publication pacing to keep cold-start
+    // cached-home flings smooth.
     private val scheduler = CoverDecodeScheduler(
         maxParallelism = 2,
         diskMaxParallelism = 3,
+        scrollingDiskMaxParallelism = 1,
         paceIdle = false,
         awaitFrame = ::awaitCoverDecodeFrame,
     )
@@ -51,11 +53,12 @@ internal class VisibleCoverDecoderFactory(
                     } else {
                         bitmap.create(result, options, imageLoader).decode()
                     }
-                    // Persist a compact 360x480 WebP thumbnail in the background once per cover
-                    // when decoding an original cover (not already served from the thumb cache).
                     val cacheKey = options.diskCacheKey
+                    // 滑动期间跳过后台缩略图重编码与写盘，避免额外 CPU/I/O 与冷启动 fling 抢帧；
+                    // 静止时再次解码会自动补写缩略图。
                     if (thumbnailCache != null &&
                         cacheKey != null &&
+                        !gate.isScrolling &&
                         result.mimeType != "image/webp" &&
                         options.diskCachePolicy.writeEnabled
                     ) {

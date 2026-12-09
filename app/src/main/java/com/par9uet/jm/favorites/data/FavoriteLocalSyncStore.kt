@@ -36,6 +36,7 @@ internal class FavoriteLocalSyncStore(
         remoteItems: List<FavoriteRemoteItem>,
         remoteFolders: Map<Int, String>,
         syncedAt: Long,
+        folderSnapshotStartedAt: Long,
     ): FavoriteSyncDelta {
         val remoteById = remoteItems.distinctBy { it.albumId }.associateBy { it.albumId }
         val oldScopeOrder = membershipDao.getAlbumIds(accountId, scopeFolderId)
@@ -136,15 +137,20 @@ internal class FavoriteLocalSyncStore(
                     }
                 }
             }
-            updateFolders(
+            val foldersRemoved = updateFolders(
                 accountId = accountId,
                 remoteFolders = remoteFolders,
                 syncedAt = syncedAt,
+                folderSnapshotStartedAt = folderSnapshotStartedAt,
                 removeMissing = scopeFolderId == FAVORITE_SCOPE_ALL,
             )
-            comicDao.deleteOrphans(accountId)
-            metadataDao.deleteOrphans(accountId)
-            termDao.deleteOrphans(accountId)
+            // 仅在成员关系或收藏夹发生移除时清理孤儿记录；无变化时跳过 DELETE，
+            // 避免 Room InvalidationTracker 误触发 PagingSource 刷新导致收藏夹网格跳动对齐。
+            if (membershipChanged || foldersRemoved) {
+                comicDao.deleteOrphans(accountId)
+                metadataDao.deleteOrphans(accountId)
+                termDao.deleteOrphans(accountId)
+            }
         }
         log(
             "FavoritesStore",
@@ -164,6 +170,7 @@ internal class FavoriteLocalSyncStore(
         syncedAt: Long,
         forceRefreshedAt: Long,
         folderMemberships: Map<Int, List<Int>>,
+        folderSnapshotStartedAt: Long,
     ) {
         val remoteById = remoteItems.distinctBy { it.albumId }.associateBy { it.albumId }
         val metadataById = metadata.associateBy { it.albumId }
@@ -259,10 +266,13 @@ internal class FavoriteLocalSyncStore(
                     termDao.replaceTerms(accountId, albumId, nextTerms)
                 }
             }
-            updateFolders(accountId, remoteFolders, syncedAt)
-            comicDao.deleteOrphans(accountId)
-            metadataDao.deleteOrphans(accountId)
-            termDao.deleteOrphans(accountId)
+            val foldersRemoved = updateFolders(accountId, remoteFolders, syncedAt, folderSnapshotStartedAt)
+            val hasRemovedComics = existingComics.keys.any { it !in remoteById }
+            if (membershipChanged || foldersRemoved || hasRemovedComics) {
+                comicDao.deleteOrphans(accountId)
+                metadataDao.deleteOrphans(accountId)
+                termDao.deleteOrphans(accountId)
+            }
             syncStateDao.upsert(
                 FavoriteSyncStateEntity(
                     accountId = accountId,
@@ -328,22 +338,30 @@ internal class FavoriteLocalSyncStore(
         accountId: Int,
         remoteFolders: Map<Int, String>,
         syncedAt: Long,
+        folderSnapshotStartedAt: Long,
         removeMissing: Boolean = true,
-    ) {
-        if (remoteFolders.isEmpty()) return
+    ): Boolean {
+        if (remoteFolders.isEmpty()) return false
         val normalized = remoteFolders.toMutableMap().apply { putIfAbsent(0, "全部") }
         val existingById = folderDao.getAll(accountId).associateBy { it.folderId }
+        // A folder refresh after creation can finish before an older paged sync commits.
+        // The older response must not roll back a newer folder row.
+        val newerIds = existingById.values
+            .filter { it.lastSyncedAt > folderSnapshotStartedAt }
+            .mapTo(hashSetOf()) { it.folderId }
         val changed = normalized.mapNotNull { (id, name) ->
+            if (id in newerIds) return@mapNotNull null
             val next = FavoriteFolderEntity(accountId, id, name, syncedAt)
             next.takeUnless { existingById[id]?.sameSnapshotContent(next) == true }
         }
         if (changed.isNotEmpty()) folderDao.upsertAll(changed)
         val oldIds = existingById.keys
-        val removed = if (removeMissing) oldIds - normalized.keys else emptySet()
+        val removed = if (removeMissing) oldIds - normalized.keys - newerIds else emptySet()
         if (removed.isNotEmpty()) {
             folderDao.deleteByIds(accountId, removed.toList())
             removed.filter { it != FAVORITE_SCOPE_ALL }
                 .forEach { membershipDao.deleteForScope(accountId, it) }
         }
+        return removed.isNotEmpty()
     }
 }

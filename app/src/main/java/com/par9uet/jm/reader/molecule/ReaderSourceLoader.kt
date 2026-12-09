@@ -88,10 +88,12 @@ internal class ReaderSourceLoader(
         page: ReaderPage,
         priority: ReaderRequestPriority,
         retryFromDecode: Boolean,
+        parentHandle: ReaderLoadHandle? = null,
     ): ReaderSourceLease {
         val lease = sourceRequests.acquire(
-            sourceInFlightKey(page.key),
-            priority,
+            key = sourceInFlightKey(page.key),
+            priority = priority,
+            parentHandle = parentHandle,
         ) { handle ->
             loadSourceFile(
                 page = page,
@@ -176,20 +178,26 @@ internal class ReaderSourceLoader(
         suspend fun fetchRemote(): ReaderSourceFile {
             val urls = imageHostManager.orderedImageUrls(page.originSrc)
             if (urls.isEmpty()) throw ReaderImageException("图片地址为空")
-            imageHostManager.warmImageConnections(page.originSrc)
+            // 可见页首图直接发起真实 GET，避免三主机 HEAD 预热抢占 DNS/握手；仅在后台预取时顺带预热。
+            if (!handle.isVisible) {
+                imageHostManager.warmImageConnections(page.originSrc)
+            }
             var lastError: Throwable? = null
             val attemptedUrls = LinkedHashSet<String>()
             val visiblePolicy = readerVisibleSourcePolicy(
                 orderedUrls = urls,
                 fastestKnownLatencyMillis = imageHostManager.preferredLatencyMillis(),
+                singleNetworkSlot = !networkScheduler.allowsConcurrentRequests,
             )
             var remainingUrls = if (handle.isVisible) visiblePolicy.urls else urls
             if (handle.isVisible && visiblePolicy.hedgeEnabled) {
-                attemptedUrls += visiblePolicy.urls
+                val hedgedPair = visiblePolicy.urls.take(2)
+                attemptedUrls += hedgedPair
                 try {
                     val winner = fetchRemoteHedged(
-                        primaryUrl = visiblePolicy.urls[0],
-                        secondaryUrl = visiblePolicy.urls[1],
+                        primaryUrl = hedgedPair[0],
+                        secondaryUrl = hedgedPair[1],
+                        delayMillis = visiblePolicy.hedgeDelayMillis,
                         handle = handle,
                     )
                     return diskCache.transientSource(
@@ -271,11 +279,12 @@ internal class ReaderSourceLoader(
     private suspend fun fetchRemoteHedged(
         primaryUrl: String,
         secondaryUrl: String,
+        delayMillis: Long,
         handle: ReaderLoadHandle,
     ): ReaderRemoteAttempt = remoteFetcher.fetchHedged(
         primaryUrl = primaryUrl,
         secondaryUrl = secondaryUrl,
-        delayMillis = VISIBLE_HEDGE_DELAY_MILLIS,
+        delayMillis = delayMillis,
         acquirePermit = { acquireNetworkPermit(handle) },
         shouldPreempt = { !handle.isVisible && handle.hasVisibleRequest },
     )
@@ -306,6 +315,5 @@ internal class ReaderSourceLoader(
 
     private companion object {
         const val NETWORK_READ_CHUNK_BYTES = 32 * 1024
-        const val VISIBLE_HEDGE_DELAY_MILLIS = 100L
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -161,6 +162,19 @@ internal fun GlassAnchoredMenu(
             },
     ) {
         val rootSize = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) }
+        // 平板旋转或拖拽分屏边界改变窗口尺寸时，旧锚点坐标可能失效，自动收起菜单避免漂移。
+        var lastOpenedRootSize by remember { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(rootSize, state.expanded) {
+            if (state.expanded && rootSize.width > 0 && rootSize.height > 0) {
+                if (lastOpenedRootSize != IntSize.Zero && lastOpenedRootSize != rootSize) {
+                    state.dismiss()
+                } else {
+                    lastOpenedRootSize = rootSize
+                }
+            } else if (!state.expanded) {
+                lastOpenedRootSize = IntSize.Zero
+            }
+        }
         val widthPx = with(density) { width.roundToPx() }
         val maxHeightPx = with(density) { menuMaxHeight.roundToPx() }
         val marginPx = with(density) { 8.dp.roundToPx() }

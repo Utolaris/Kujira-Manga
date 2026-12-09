@@ -9,7 +9,10 @@ import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.favorites.TestFavoriteSession
 import com.par9uet.jm.favorites.data.FavoriteDownloader
 import com.par9uet.jm.favorites.data.FavoriteLocalMutation
+import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
 import com.par9uet.jm.favorites.data.FavoriteRemoteMutation
+import com.par9uet.jm.favorites.data.FavoriteRemotePage
+import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
 import com.par9uet.jm.favorites.model.FavoriteLocalQuery
 import com.par9uet.jm.favorites.model.FavoriteSyncUiState
 import com.par9uet.jm.favorites.model.FavoritesFilter
@@ -22,6 +25,7 @@ import com.par9uet.jm.favorites.sync.FavoriteSyncRequester
 import com.par9uet.jm.favorites.usecase.CreateFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DeleteFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DownloadSelectedFavorites
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
 import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.RenameFavoriteFolder
 import com.par9uet.jm.favorites.usecase.UncollectFavorites
@@ -654,8 +658,10 @@ class FavoritesViewModelTest {
     }
 
     @Test
-    fun `folder CRUD returns to management and syncs after local sequencing`() = runTest(scheduler) {
-        val environment = environment()
+    fun `folder creation refreshes the visible list without waiting for automatic sync`() = runTest(scheduler) {
+        val environment = environment(remoteFolders = { mapOf(0 to "全部", 3 to "Existing", 7 to "New") })
+        environment.local.cacheFolder(42, 3, "Existing")
+        environment.events.clear()
         runCurrent()
 
         environment.viewModel.onIntent(FavoritesIntent.FolderManagementOpened)
@@ -666,12 +672,45 @@ class FavoritesViewModelTest {
 
         assertEquals(FavoritesModal.FolderManagement, environment.viewModel.uiState.value.modal)
         assertEquals(
-            listOf("remote:create:New", "sync:AUTO:0"),
+            listOf("remote:create:New", "remote:folders:0:1", "local:cache-folder:42:7:New"),
             environment.events,
         )
+        assertEquals(mapOf("3" to "Existing", "7" to "New"), environment.viewModel.uiState.value.folders)
+        assertTrue(environment.sync.requests.isEmpty())
+    }
 
-        environment.events.clear()
-        environment.sync.requests.clear()
+    @Test
+    fun `failed folder refresh does not replay a successful creation or claim the list is up to date`() = runTest(scheduler) {
+        val environment = environment(remoteFolders = { throw java.io.IOException("offline") })
+        val messages = mutableListOf<String>()
+        backgroundScope.launch { environment.toastManager.message.collect { messages += it } }
+        runCurrent()
+        environment.viewModel.onIntent(FavoritesIntent.CreateFolderSubmitted("New"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("remote:create:New", "remote:folders:0:1"), environment.events)
+        assertEquals(listOf("收藏夹已创建，列表暂未更新；请关闭弹窗后下拉刷新"), messages)
+        assertTrue(environment.viewModel.uiState.value.folders.isEmpty())
+    }
+
+    @Test
+    fun `rejected creation reports the error without refreshing folders`() = runTest(scheduler) {
+        val environment = environment()
+        environment.remote.createResult = NetWorkResult.Error("收藏夹名称重复")
+        val messages = mutableListOf<String>()
+        backgroundScope.launch { environment.toastManager.message.collect { messages += it } }
+        runCurrent()
+        environment.viewModel.onIntent(FavoritesIntent.CreateFolderSubmitted("New"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("remote:create:New"), environment.events)
+        assertEquals(listOf("收藏夹名称重复"), messages)
+    }
+
+    @Test
+    fun `folder rename and deletion keep their existing local update and sync sequence`() = runTest(scheduler) {
+        val environment = environment()
+        runCurrent()
         environment.viewModel.onIntent(
             FavoritesIntent.RenameFolderOpened(folderId = 7, folderName = "Old")
         )
@@ -744,6 +783,7 @@ class FavoritesViewModelTest {
         val sync: RecordingSyncRequester,
         val events: MutableList<String>,
         val memory: ListPositionMemory,
+        val toastManager: ToastManager,
     )
 
     private fun environment(
@@ -751,8 +791,9 @@ class FavoritesViewModelTest {
         pending: com.par9uet.jm.favorites.model.PendingFavoriteChanges = com.par9uet.jm.favorites.model.PendingFavoriteChanges { flowOf(0) },
         exit: com.par9uet.jm.core.model.LocalModeExitScheduler = com.par9uet.jm.core.model.LocalModeExitScheduler { true },
         operationGate: com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate = com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate(),
-        query: FavoriteLocalQuery = EmptyFavoriteLocalQuery(),
+        query: FavoriteLocalQuery? = null,
         settings: ContentPreferences = FakeLocalSettings(),
+        remoteFolders: suspend () -> Map<Int, String> = { emptyMap() },
     ): TestEnvironment {
         val events = mutableListOf<String>()
         val session = TestFavoriteSession(accountId = 42)
@@ -760,25 +801,39 @@ class FavoritesViewModelTest {
         val local = RecordingLocalMutation(events)
         val sync = RecordingSyncRequester(events)
         val memory = ListPositionMemory()
+        val toastManager = ToastManager()
+        val localQuery = query ?: object : FavoriteLocalQuery by EmptyFavoriteLocalQuery() {
+            override fun observeFolders(accountId: Int) = local.folders
+            override suspend fun getCachedFolders(accountId: Int) = local.folders.value
+        }
+        val remoteQuery = object : FavoriteRemoteQuery {
+            override suspend fun getFavorites(folderId: Int, page: Int): FavoriteRemotePage {
+                events += "remote:folders:$folderId:$page"
+                return FavoriteRemotePage(emptyList(), remoteFolders(), totalItems = 0, totalPages = 1)
+            }
+
+            override suspend fun getMetadata(albumId: Int): FavoriteMetadataPayload = error("Unexpected metadata fetch")
+        }
         val viewModel = FavoritesViewModel(
             favoriteSession = session,
             contentPreferences = settings,
-            localQuery = query,
-            toastManager = ToastManager(),
+            localQuery = localQuery,
+            toastManager = toastManager,
             uncollectFavorites = UncollectFavorites(remote, local, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.inMemoryLocalChanges(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
             moveFavorites = MoveFavorites(remote, local, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
             createFavoriteFolder = CreateFavoriteFolder(remote, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
             deleteFavoriteFolder = DeleteFavoriteFolder(remote, local, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
             renameFavoriteFolder = RenameFavoriteFolder(remote, local, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
             localFavoriteOperationGate = operationGate,
-            downloadSelectedFavorites = DownloadSelectedFavorites(query, NoOpFavoriteDownloader()),
+            downloadSelectedFavorites = DownloadSelectedFavorites(localQuery, NoOpFavoriteDownloader()),
             syncController = sync,
             localMode = mode,
             localModeExitScheduler = exit,
             listPositionMemory = memory,
             pendingChanges = pending,
+            loadFavoriteFolderChoices = LoadFavoriteFolderChoices(localQuery, remoteQuery, session, local),
         )
-        return TestEnvironment(viewModel, session, remote, local, sync, events, memory)
+        return TestEnvironment(viewModel, session, remote, local, sync, events, memory, toastManager)
     }
 
     private class FakeLocalSettings : ContentPreferences {
@@ -808,6 +863,7 @@ class FavoritesViewModelTest {
     ) : FavoriteRemoteMutation {
         val movedIds = mutableListOf<Int>()
         val moveStarted = CompletableDeferred<Unit>()
+        var createResult: NetWorkResult<Unit> = NetWorkResult.Success(Unit)
         var moveHandler: suspend (Int, Int) -> NetWorkResult<Unit> = { _, _ ->
             NetWorkResult.Success(Unit)
         }
@@ -820,7 +876,7 @@ class FavoritesViewModelTest {
 
         override suspend fun createFolder(name: String): NetWorkResult<Unit> {
             events += "remote:create:$name"
-            return NetWorkResult.Success(Unit)
+            return createResult
         }
 
         override suspend fun deleteFolder(folderId: Int): NetWorkResult<Unit> {
@@ -844,6 +900,7 @@ class FavoritesViewModelTest {
         private val events: MutableList<String>,
     ) : FavoriteLocalMutation {
         val movedFavorites = mutableListOf<Triple<Int, Int, Int>>()
+        val folders = MutableStateFlow<Map<String, String>>(emptyMap())
 
         override suspend fun addFromComic(accountId: Int, comic: Comic, folderId: Int) = Unit
 
@@ -854,7 +911,11 @@ class FavoritesViewModelTest {
             events += "local:move:$accountId:$albumId:$folderId"
         }
 
-        override suspend fun cacheFolder(accountId: Int, folderId: Int, name: String) = Unit
+        override suspend fun cacheFolder(accountId: Int, folderId: Int, name: String) {
+            if (folders.value[folderId.toString()] == name) return
+            folders.value = folders.value + (folderId.toString() to name)
+            events += "local:cache-folder:$accountId:$folderId:$name"
+        }
 
         override suspend fun removeFolder(accountId: Int, folderId: Int) {
             events += "local:remove-folder:$accountId:$folderId"

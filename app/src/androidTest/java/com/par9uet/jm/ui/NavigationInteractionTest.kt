@@ -16,7 +16,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -59,7 +59,7 @@ class NavigationInteractionTest {
                             nullable = true
                             defaultValue = null
                         })) { Text(it.arguments?.getString("tabName").orEmpty()) }
-                        composable("detail/{id}") {
+                        composable("comicDetail/{id}") {
                             BackIconButton(onClick = {
                                 shortClicks++
                                 navController.popBackStack()
@@ -70,19 +70,20 @@ class NavigationInteractionTest {
             }
         }
         compose.runOnIdle {
-            navController.navigate("detail/1")
-            navController.navigate("detail/2")
+            navController.navigate("comicDetail/1")
+            navController.navigate("comicDetail/2")
         }
         compose.onNodeWithContentDescription("返回上一页，长按返回首页").performClick()
         compose.runOnIdle {
             assertEquals(1, shortClicks)
             assertEquals("1", navController.currentBackStackEntry?.arguments?.getString("id"))
-            navController.navigate("detail/2")
+            navController.navigate("comicDetail/2")
         }
         compose.onNodeWithContentDescription("返回上一页，长按返回首页")
             .performTouchInput { longClick() }
         compose.runOnIdle {
             assertEquals(1, shortClicks)
+            assertEquals("tab/{tabName}?", navController.currentDestination?.route)
             assertEquals("home", navController.currentBackStackEntry?.arguments?.getString("tabName"))
             assertFalse(navController.popBackStack())
         }

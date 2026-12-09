@@ -14,6 +14,8 @@ import com.par9uet.jm.download.coordinator.DownloadManager
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
 import com.par9uet.jm.favorites.usecase.CollectFavorite
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
+import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.ObserveLocalFavorite
 import com.par9uet.jm.favorites.usecase.UncollectFavorites
 import com.par9uet.jm.repository.ComicRepository
@@ -22,6 +24,7 @@ import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.ui.pagingSource.ComicCommentPagingSource
 import com.par9uet.jm.core.AppHaptics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +52,9 @@ class ComicDetailViewModel(
     private val contentPreferences: com.par9uet.jm.storage.ContentPreferences,
     private val localMode: com.par9uet.jm.core.model.ConnectionModeStatus,
     private val localBrowseHistory: com.par9uet.jm.storage.LocalBrowseHistoryManager,
+    private val loadFavoriteFolderChoices: LoadFavoriteFolderChoices,
+    private val moveFavorites: MoveFavorites,
+    private val consumeFavoriteFolderHint: () -> Boolean,
 ) : ViewModel() {
     /** Detail / chapter / relate screens collect auth + history + filters via the VM. */
     val isLocalModeFlow = localMode.isLocalModeFlow
@@ -173,6 +179,35 @@ class ComicDetailViewModel(
     private val _collectComicState = MutableStateFlow(CommonUIState(data = null))
     val collectComicState = _collectComicState.asStateFlow()
 
+    private val folderPicker = FavoriteFolderPicker(
+        viewModelScope, favoriteSession, localMode, loadFavoriteFolderChoices, collectFavorite, moveFavorites, toastManager,
+    )
+    internal val favoriteFolderPicker = folderPicker.state
+
+    fun openFavoriteFolderPicker(id: Int) {
+        if (!_collectComicState.value.isLoading && _comicDetailState.value.data?.id == id) {
+            folderPicker.open(id)
+        }
+    }
+
+    fun dismissFavoriteFolderPicker(id: Int) = folderPicker.dismiss(id)
+
+    fun collectToFolder(id: Int, folderId: Int) {
+        if (_collectComicState.value.isLoading) return
+        val comic = _comicDetailState.value.data?.takeIf { it.id == id } ?: return
+        folderPicker.choose(comic, folderId) {
+            consumeFavoriteFolderHint()
+            markFavorite(id)
+        }
+    }
+
+    private fun markFavorite(id: Int) {
+        _comicDetailState.update { state ->
+            val comic = state.data?.takeIf { it.id == id } ?: return@update state
+            state.copy(data = comic.copy(isCollect = true))
+        }
+    }
+
     private suspend fun commitFavoriteUiIfCurrent(
         snapshot: FavoriteSessionSnapshot,
         block: () -> Unit,
@@ -213,7 +248,7 @@ class ComicDetailViewModel(
     }
 
     private fun launchFavoriteAction(block: suspend () -> Unit) {
-        if (_collectComicState.value.isLoading) return
+        if (_collectComicState.value.isLoading || folderPicker.isSubmitting) return
         _collectComicState.update { it.copy(isLoading = true, isError = false, errorMsg = "") }
         viewModelScope.launch {
             try {
@@ -234,7 +269,7 @@ class ComicDetailViewModel(
 
     fun collect(id: Int) {
         launchFavoriteAction {
-            // One snapshot guards the whole action: remote toggle and local write both belong
+            // One snapshot guards the whole action: remote and local writes both belong
             // to the account captured here, never to whoever is active after a mid-flight switch.
             val snapshot = favoriteSession.snapshot()
             val comic = _comicDetailState.value.data?.takeIf { it.id == id }
@@ -244,28 +279,29 @@ class ComicDetailViewModel(
                 }
                 return@launchFavoriteAction
             }
-            when (val data = collectFavorite(snapshot, comic)) {
+            when (val result = collectFavorite(snapshot, comic)) {
                 is NetWorkResult.Error -> {
                     _collectComicState.update {
                         it.copy(
                             isError = true,
-                            errorMsg = data.message
+                            errorMsg = result.message
                         )
                     }
                 }
 
                 is NetWorkResult.Success -> {
+                    val hasFolderHint = !localMode.isLocalMode && try {
+                        loadFavoriteFolderChoices.hasCachedFolders(snapshot)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
                     val committed = commitFavoriteUiIfCurrent(snapshot) {
                         AppHaptics.success()
-                        toastManager.showAsync("收藏成功")
-                        _comicDetailState.update { state ->
-                            val currentData = state.data?.takeIf { it.id == id }
-                            if (currentData != null) {
-                                state.copy(data = currentData.copy(isCollect = true))
-                            } else {
-                                state
-                            }
-                        }
+                        val showHint = hasFolderHint && consumeFavoriteFolderHint()
+                        toastManager.showAsync(if (showHint) "收藏成功，长按爱心可选收藏夹" else "收藏成功")
+                        markFavorite(id)
                     }
                     if (!committed) showStaleFavoriteAction()
                 }
@@ -282,6 +318,7 @@ class ComicDetailViewModel(
             when {
                 batch.succeeded > 0 -> {
                     val committed = commitFavoriteUiIfCurrent(snapshot) {
+                        AppHaptics.tick()
                         toastManager.showAsync("取消收藏成功")
                         _comicDetailState.update { state ->
                             val currentData = state.data?.takeIf { it.id == id }
@@ -318,8 +355,6 @@ class ComicDetailViewModel(
 
     fun reset(id: Int?) {
         val currentDataId = _comicDetailState.value.data?.id
-        // A seed whose full fetch FAILED stays valid for this id (non-blocking error page);
-        // any other mismatched/stale seed must be dropped so the next comic cannot flash it.
         if (id != null && currentDataId == id &&
             (fullDetailComicId == id || _comicDetailState.value.isLoading)
         ) {

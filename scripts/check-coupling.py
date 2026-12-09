@@ -4,7 +4,7 @@
 口径（与 ARCHITECTURE.md「耦合现状」一致）：
   模块 = 一二级包目录，下列二级包单列，其余二级目录并入一级包：
     ui/screens  ui/viewModel  ui/components  ui/navigation  ui/glass  ui/theme
-    ui/pagingSource  ui/composable  ui/interaction  ui/models
+    ui/pagingSource  ui/interaction  ui/models
     cache/migration
     database/model  database/dao  database/converter
     retrofit/model  retrofit/service  retrofit/converter  retrofit/interceptor
@@ -47,15 +47,154 @@ SINGLE = {
     ("core", "model"), ("core", "network"), ("data", "comic"), ("repository", "impl"),
 }
 
-# 已在 ARCHITECTURE.md 中明确说明并登记的同层/子包内部强连通分量（禁止新增其他环）
+# 已在 ARCHITECTURE.md 中明确说明并登记的同层/子包内部强连通分量及允许的组内依赖边（禁止新增其他环或组内新边）
 KNOWN_DOCUMENTED_CYCLES = {
-    frozenset({"reader", "reader/atom", "reader/coordinator", "reader/molecule"}),
-    frozenset({"retrofit", "retrofit/converter", "retrofit/interceptor"}),
-    frozenset({"ui/components", "ui/glass", "ui/interaction", "ui/navigation", "ui/theme"}),
+    frozenset({"reader", "reader/atom", "reader/coordinator", "reader/molecule"}): frozenset({
+        ("reader", "reader/atom"),
+        ("reader", "reader/coordinator"),
+        ("reader", "reader/molecule"),
+        ("reader/atom", "reader"),
+        ("reader/coordinator", "reader"),
+        ("reader/molecule", "reader"),
+        ("reader/molecule", "reader/atom"),
+    }),
+    frozenset({"retrofit", "retrofit/converter", "retrofit/interceptor"}): frozenset({
+        ("retrofit", "retrofit/converter"),
+        ("retrofit", "retrofit/interceptor"),
+        ("retrofit/converter", "retrofit"),
+        ("retrofit/interceptor", "retrofit"),
+    }),
+    frozenset({"ui/components", "ui/glass", "ui/interaction", "ui/navigation", "ui/theme"}): frozenset({
+        ("ui/components", "ui/glass"),
+        ("ui/components", "ui/interaction"),
+        ("ui/components", "ui/navigation"),
+        ("ui/components", "ui/theme"),
+        ("ui/glass", "ui/components"),
+        ("ui/glass", "ui/interaction"),
+        ("ui/glass", "ui/navigation"),
+        ("ui/glass", "ui/theme"),
+        ("ui/interaction", "ui/glass"),
+        ("ui/interaction", "ui/navigation"),
+        ("ui/navigation", "ui/interaction"),
+        ("ui/theme", "ui/glass"),
+        ("ui/theme", "ui/interaction"),
+    }),
 }
 
 IMPORT_RE = re.compile(r"^\s*import\s+(com\.par9uet\.jm\.[A-Za-z0-9_.]+)\s*$")
 FQN_RE = re.compile(r"\bcom\.par9uet\.jm\.([A-Za-z0-9_.]+)")
+
+
+def strip_kotlin_comments_and_strings(text: str) -> str:
+    """剔除 Kotlin 注释（含行尾与嵌套块注释）及字符串/字符字面量内容，保留插值表达式 ${...} 与换行符。"""
+    out = []
+    n = len(text)
+
+    def blank(ch: str) -> str:
+        return "\n" if ch == "\n" else " "
+
+    def scan_code(i: int, stop_on_brace: bool = False) -> int:
+        brace_depth = 0
+        while i < n:
+            ch = text[i]
+            nxt = text[i + 1] if i + 1 < n else ""
+            if ch == "/" and nxt == "/":
+                while i < n and text[i] != "\n":
+                    out.append(" ")
+                    i += 1
+            elif ch == "/" and nxt == "*":
+                depth = 1
+                out.extend((" ", " "))
+                i += 2
+                while i < n and depth > 0:
+                    if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                        depth += 1
+                        out.extend((" ", " "))
+                        i += 2
+                    elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                        depth -= 1
+                        out.extend((" ", " "))
+                        i += 2
+                    else:
+                        out.append(blank(text[i]))
+                        i += 1
+            elif text.startswith('"""', i):
+                i = scan_raw_string(i)
+            elif ch == '"':
+                i = scan_quoted_string(i)
+            elif ch == "'":
+                i = scan_char_literal(i)
+            elif stop_on_brace and ch == "{":
+                brace_depth += 1
+                out.append(ch)
+                i += 1
+            elif stop_on_brace and ch == "}":
+                if brace_depth == 0:
+                    out.append(" ")
+                    return i + 1
+                brace_depth -= 1
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return i
+
+    def scan_raw_string(i: int) -> int:
+        out.extend((" ", " ", " "))
+        i += 3
+        while i < n:
+            if text.startswith('"""', i):
+                # Kotlin raw string closes on the first """ unless immediately followed by extra quotes.
+                while i < n and text[i] == '"':
+                    out.append(" ")
+                    i += 1
+                return i
+            if text[i] == "$" and i + 1 < n and text[i + 1] == "{":
+                out.extend((" ", " "))
+                i = scan_code(i + 2, stop_on_brace=True)
+            else:
+                out.append(blank(text[i]))
+                i += 1
+        return i
+
+    def scan_quoted_string(i: int) -> int:
+        out.append(" ")
+        i += 1
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n:
+                out.extend((" ", blank(text[i + 1])))
+                i += 2
+            elif ch == '"':
+                out.append(" ")
+                return i + 1
+            elif ch == "$" and i + 1 < n and text[i + 1] == "{":
+                out.extend((" ", " "))
+                i = scan_code(i + 2, stop_on_brace=True)
+            else:
+                out.append(blank(ch))
+                i += 1
+        return i
+
+    def scan_char_literal(i: int) -> int:
+        out.append(" ")
+        i += 1
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n:
+                out.extend((" ", blank(text[i + 1])))
+                i += 2
+            elif ch == "'":
+                out.append(" ")
+                return i + 1
+            else:
+                out.append(blank(ch))
+                i += 1
+        return i
+
+    scan_code(0)
+    return "".join(out)
 
 
 def module_of(parts):
@@ -66,36 +205,38 @@ def module_of(parts):
     return parts[0]
 
 
-def scan():
+def scan(root=ROOT):
     imports = defaultdict(lambda: defaultdict(int))
     files = defaultdict(int)
     lines = defaultdict(int)
-    for dirpath, _, filenames in os.walk(ROOT):
+    for dirpath, _, filenames in os.walk(root):
         for fn in filenames:
             if not fn.endswith(".kt"):
                 continue
             path = os.path.join(dirpath, fn)
-            rel = os.path.relpath(path, ROOT)
+            rel = os.path.relpath(path, root)
             src = module_of(rel.split(os.sep))
             files[src] += 1
             with open(path, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    lines[src] += 1
-                    stripped = line.strip()
-                    if stripped.startswith(("package ", "//", "*", "/*")):
-                        continue
-                    m = IMPORT_RE.match(line)
-                    if m:
-                        fqn = m.group(1).split(".")
-                        dst = module_of(fqn[3:]) if len(fqn) > 3 else None
-                        if dst and dst != src:
-                            imports[src][dst] += 1
-                        continue
-                    for fm in FQN_RE.finditer(line):
-                        parts = fm.group(1).split(".")
-                        dst = module_of(parts) if parts else None
-                        if dst and dst != src:
-                            imports[src][dst] += 1
+                raw = f.read()
+            cleaned = strip_kotlin_comments_and_strings(raw)
+            for line in cleaned.splitlines():
+                lines[src] += 1
+                stripped = line.strip()
+                if not stripped or stripped.startswith("package "):
+                    continue
+                m = IMPORT_RE.match(line)
+                if m:
+                    fqn = m.group(1).split(".")
+                    dst = module_of(fqn[3:]) if len(fqn) > 3 else None
+                    if dst and dst != src:
+                        imports[src][dst] += 1
+                    continue
+                for fm in FQN_RE.finditer(line):
+                    parts = fm.group(1).split(".")
+                    dst = module_of(parts) if parts else None
+                    if dst and dst != src:
+                        imports[src][dst] += 1
     dependents = defaultdict(set)
     for src, dsts in imports.items():
         for dst in dsts:
@@ -142,6 +283,22 @@ def find_cycles(imports, all_modules):
     return cycles
 
 
+def check_strict_cycles(imports, cycles, known_cycles=KNOWN_DOCUMENTED_CYCLES):
+    unexpected_sccs = []
+    unexpected_edges = []
+    for comp in cycles:
+        group = frozenset(comp)
+        if group not in known_cycles:
+            unexpected_sccs.append(comp)
+            continue
+        allowed_edges = known_cycles[group]
+        for src in sorted(group):
+            for dst in sorted(imports.get(src, ())):
+                if dst in group and (src, dst) not in allowed_edges:
+                    unexpected_edges.append((src, dst))
+    return unexpected_sccs, unexpected_edges
+
+
 def main():
     imports, dependents, files, lines = scan()
     args = sys.argv[1:]
@@ -159,14 +316,22 @@ def main():
         return
 
     cycles = find_cycles(imports, set(lines))
+    unexpected_sccs, unexpected_edges = check_strict_cycles(imports, cycles)
     if strict_cycles:
-        unexpected = [c for c in cycles if frozenset(c) not in KNOWN_DOCUMENTED_CYCLES]
-        if unexpected:
-            print("发现未登记的模块循环依赖：")
-            for c in unexpected:
-                print("  -", " <-> ".join(c))
+        if unexpected_sccs or unexpected_edges:
+            if unexpected_sccs:
+                print("发现未登记的模块循环依赖：")
+                for c in unexpected_sccs:
+                    print("  -", " <-> ".join(c))
+            if unexpected_edges:
+                print("发现已登记模块环内新增未登记依赖边：")
+                for src, dst in unexpected_edges:
+                    print(f"  - {src} -> {dst}")
             sys.exit(1)
-        print(f"模块环检查通过（已登记子包内部环 {len(cycles)} 个，新增环 0 个）")
+        print(
+            f"模块环检查通过（已登记强连通分量 {len(cycles)} 个，"
+            f"新增强连通分量 0 个，组内新增依赖边 0 条）"
+        )
         return
 
     rows = []
@@ -184,8 +349,15 @@ def main():
     print(f"\n合计 {total_files} 个 Kotlin 文件 / {total_lines} 行")
     if cycles:
         print(f"强连通模块环 ({len(cycles)}):")
+        unexpected_edge_set = set(unexpected_edges)
         for c in cycles:
-            tag = " [已登记]" if frozenset(c) in KNOWN_DOCUMENTED_CYCLES else " [未登记!]"
+            group = frozenset(c)
+            if group not in KNOWN_DOCUMENTED_CYCLES:
+                tag = " [未登记!]"
+            elif any(s in group and d in group for s, d in unexpected_edge_set):
+                tag = " [组内有新增未登记边!]"
+            else:
+                tag = " [已登记]"
             print("  -", " <-> ".join(c) + tag)
 
 

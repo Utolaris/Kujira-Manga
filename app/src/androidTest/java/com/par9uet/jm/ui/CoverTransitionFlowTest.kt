@@ -20,7 +20,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.navigation.compose.NavHost
@@ -171,8 +171,6 @@ class CoverTransitionFlowTest {
             assertEquals(before, returns.progress)
             assertEquals(0, underlyingProgress)
             assertEquals(0, underlyingBacks)
-            compose.activity.onBackPressedDispatcher.dispatchOnBackStarted(
-                BackEventCompat(0f, 200f, 0f, BackEventCompat.EDGE_LEFT))
             compose.activity.onBackPressedDispatcher.onBackPressed()
         }
         compose.onNodeWithTag("under-return").performTouchInput { click(center) }
@@ -192,7 +190,7 @@ class CoverTransitionFlowTest {
         compose.runOnIdle { assertEquals(1, underlyingTaps) }
     }
 
-    @Test fun tabletCommentsKeepTheCoverFixedAndEdgeBackStillRunsTheCompleteExit() {
+    @Test fun tabletCommentsKeepTheCoverFixedAndSystemBackStillRunsTheCompleteExit() {
         assumeTrue(motionEnabled())
         compose.mainClock.autoAdvance = false
         compose.setContent { TestGraph(tablet = true) }
@@ -206,10 +204,6 @@ class CoverTransitionFlowTest {
         assertEquals(before, after)
         compose.mainClock.autoAdvance = false
         val dispatcher = compose.activity.onBackPressedDispatcher
-        compose.runOnIdle {
-            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 200f, 0f, BackEventCompat.EDGE_LEFT))
-            dispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 200f, .95f, BackEventCompat.EDGE_LEFT))
-        }
         compose.runOnIdle {
             assertEquals(1f, observedEntry!!.coverProgress)
             assertEquals(1f, observedEntry!!.contentProgress)

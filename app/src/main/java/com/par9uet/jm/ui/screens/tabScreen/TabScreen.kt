@@ -158,10 +158,15 @@ fun TabScreen(
         val generation = ++tabNavigationGeneration
         tabNavigationJob = coroutineScope.launch {
             try {
-                pagerState.animateScrollToPage(
-                    page = targetIndex,
-                    animationSpec = NavigationMotion.MainTabAnimationSpec,
-                )
+                val distance = kotlin.math.abs(targetIndex - pagerState.currentPage)
+                if (distance > 1 || !motionEnabled()) {
+                    pagerState.scrollToPage(targetIndex)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = targetIndex,
+                        animationSpec = NavigationMotion.MainTabAnimationSpec,
+                    )
+                }
             } finally {
                 // Only the latest click may clear the pending target; superseded jobs must
                 // leave the newer target untouched.
@@ -204,6 +209,14 @@ fun TabScreen(
         val miscSettings by homeViewModel.misc.collectAsState()
         val hideNavigation = miscSettings.hideNavigationButtons ?: useNavigationRail
         val wideSettingsLayout = useNavigationRail && maxWidth >= TabletLayoutMinWidth && maxWidth > maxHeight
+        val gridRailStartPadding by animateDpAsState(
+            if (useNavigationRail && !hideNavigation) TabletFloatingNavDefaults.settingsHorizontalInset else 12.dp,
+            tween(if (motionEnabled()) 240 else 0), label = "grid-rail-start-padding",
+        )
+        val collectRailStartPadding by animateDpAsState(
+            if (useNavigationRail && !hideNavigation) TabletFloatingNavDefaults.settingsHorizontalInset else 14.dp,
+            tween(if (motionEnabled()) 240 else 0), label = "collect-rail-start-padding",
+        )
         // Portrait uses the available width; only an enabled floating rail needs left clearance.
         val settingsStartPadding by animateDpAsState(
             if (useNavigationRail && (wideSettingsLayout || !hideNavigation)) TabletFloatingNavDefaults.settingsHorizontalInset else 16.dp,
@@ -264,6 +277,7 @@ fun TabScreen(
                             isActive = selectedTab == MainTab.Home,
                             topContentPadding = homeTopContentPadding,
                             bottomContentPadding = contentBottomPadding,
+                            startContentPadding = gridRailStartPadding,
                             pullDownState = homePullDownState,
                             onPullDownSearch = onHomeSearch,
                         )
@@ -273,6 +287,7 @@ fun TabScreen(
                                 pullDownState = favoritesPullDownState,
                                 topContentPadding = favoritesTopContentPadding,
                                 bottomContentPadding = contentBottomPadding,
+                                startContentPadding = collectRailStartPadding,
                             )
                         }
                         MainTab.Settings -> UserScreen(
@@ -345,6 +360,9 @@ fun TabScreen(
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter),
                         navigationBarInset = navigationBarInset,
+                        indicatorPosition = {
+                            pagerState.currentPage + pagerState.currentPageOffsetFraction
+                        },
                     )
                 }
                 if (selectedTab == MainTab.Home) {
@@ -469,11 +487,12 @@ fun TabScreen(
                 },
                 overlayContent = {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        val railMotionMs = if (motionEnabled()) 180 else 0
                         AnimatedVisibility(
                             visible = !hideNavigation && navigationVisibility.visible,
                             modifier = Modifier.align(Alignment.CenterStart),
-                            enter = slideInHorizontally(tween(180)) { -it },
-                            exit = slideOutHorizontally(tween(180)) { -it },
+                            enter = slideInHorizontally(tween(railMotionMs)) { -it },
+                            exit = slideOutHorizontally(tween(railMotionMs)) { -it },
                         ) {
                             TabletFloatingNavigationButtons(
                                 selectedTab = selectedTab,
@@ -486,8 +505,14 @@ fun TabScreen(
                 },
             )
         } else {
+            val bottomEdgeMaskHeight = if (!hideNavigation) {
+                glassStyle.barHeight + glassStyle.outerMargin + 32.dp + navigationBarInset
+            } else {
+                0.dp
+            }
             GlassCaptureHost(
                 modifier = Modifier.fillMaxSize(),
+                bottomEdgeMaskHeight = bottomEdgeMaskHeight,
                 sourceContent = {
                     pagerContent(Modifier.fillMaxSize())
                 },

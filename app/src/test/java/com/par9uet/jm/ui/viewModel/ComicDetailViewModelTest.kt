@@ -17,9 +17,14 @@ import com.par9uet.jm.download.molecule.DownloadTaskOperations
 import com.par9uet.jm.download.testDownloadCoordinator
 import com.par9uet.jm.favorites.TestFavoriteSession
 import com.par9uet.jm.favorites.data.FavoriteLocalMutation
+import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
 import com.par9uet.jm.favorites.data.FavoriteRemoteMutation
+import com.par9uet.jm.favorites.data.FavoriteRemotePage
+import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
 import com.par9uet.jm.favorites.model.FavoriteLocalQuery
 import com.par9uet.jm.favorites.usecase.CollectFavorite
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
+import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.ObserveLocalFavorite
 import com.par9uet.jm.favorites.usecase.UncollectFavorites
 import com.par9uet.jm.repository.ComicRepository
@@ -56,6 +61,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -289,6 +295,112 @@ class ComicDetailViewModelTest {
         assertFalse(environment.viewModel.comicDetailState.value.data!!.isCollect)
     }
 
+    @Test
+    fun `choosing a folder sends one placement and records it in that account and folder`() = runTest(scheduler) {
+        val env = environment()
+        val messages = collectToasts(env.toastManager)
+        val name = "这是一条很长的收藏夹名称，用来区分我的收藏目的地"
+        env.local.updateFolders(42, mapOf("0" to "全部", "7" to name, "8" to "以后看"))
+        env.prepare(comic(isCollected = false))
+
+        env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+        advanceUntilIdle()
+        assertEquals(mapOf(0 to "默认", 7 to name, 8 to "以后看"), env.viewModel.favoriteFolderPicker.value?.folders)
+        assertEquals(listOf(0, 7, 8), env.viewModel.favoriteFolderPicker.value?.folders?.keys?.toList())
+        assertTrue(env.folderRequests.isEmpty())
+        assertTrue(env.remote.movedIds.isEmpty())
+        env.viewModel.collectToFolder(COMIC_ID, folderId = 7)
+        advanceUntilIdle()
+
+        assertEquals(listOf(COMIC_ID to 7), env.remote.movedIds)
+        assertTrue(env.remote.collectedIds.isEmpty())
+        assertEquals(listOf(Triple(42, COMIC_ID, 7)), env.local.added)
+        assertTrue(env.viewModel.comicDetailState.value.data!!.isCollect)
+        assertNull(env.viewModel.favoriteFolderPicker.value)
+        assertEquals(listOf("已收藏到「${name.take(22)}…」"), messages)
+    }
+
+    @Test
+    fun `a fresh account reads only one favorites page and a refused placement leaves the picker open`() =
+        runTest(scheduler) {
+            val env = environment(remoteFolders = mapOf(0 to "全部", 4 to "精读"))
+            env.remote.moveResult = NetWorkResult.Error("收藏夹已删除")
+            env.prepare(comic(isCollected = false))
+
+            env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+            advanceUntilIdle()
+            assertEquals(listOf(0 to 1), env.folderRequests)
+            assertEquals(mapOf(0 to "默认", 4 to "精读"), env.viewModel.favoriteFolderPicker.value?.folders)
+            assertEquals(mapOf("4" to "精读"), env.local.getCachedFolders(42))
+            env.viewModel.collectToFolder(COMIC_ID, folderId = 4)
+            advanceUntilIdle()
+
+            assertEquals(listOf(COMIC_ID to 4), env.remote.movedIds)
+            assertTrue(env.remote.collectedIds.isEmpty())
+            assertTrue(env.local.added.isEmpty())
+            assertFalse(env.viewModel.comicDetailState.value.data!!.isCollect)
+            assertEquals(mapOf(0 to "默认", 4 to "精读"), env.viewModel.favoriteFolderPicker.value?.folders)
+        }
+
+    @Test
+    fun `default is available without custom folders and never toggles off an existing favorite`() = runTest(scheduler) {
+        val env = environment()
+        env.prepare(comic(isCollected = false))
+
+        env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+        advanceUntilIdle()
+        assertEquals(mapOf(0 to "默认"), env.viewModel.favoriteFolderPicker.value?.folders)
+        env.viewModel.collectToFolder(COMIC_ID, folderId = 0)
+        advanceUntilIdle()
+        assertEquals(listOf(COMIC_ID), env.remote.collectedIds)
+        assertEquals(listOf(Triple(42, COMIC_ID, 0)), env.local.added)
+
+        env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+        advanceUntilIdle()
+        env.viewModel.collectToFolder(COMIC_ID, folderId = 0)
+        advanceUntilIdle()
+        assertEquals(listOf(COMIC_ID), env.remote.collectedIds)
+        assertTrue(env.remote.movedIds.isEmpty())
+        assertTrue(env.viewModel.comicDetailState.value.data!!.isCollect)
+        assertNull(env.viewModel.favoriteFolderPicker.value)
+    }
+
+    @Test
+    fun `selecting a folder for an existing favorite moves local membership without adding a second entry`() =
+        runTest(scheduler) {
+            val env = environment()
+            env.local.updateFolders(42, mapOf("4" to "精读"))
+            env.local.setLocalFavorites(42, setOf(COMIC_ID))
+            env.prepare(comic(isCollected = true))
+            env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+            advanceUntilIdle()
+            env.viewModel.collectToFolder(COMIC_ID, folderId = 4)
+            advanceUntilIdle()
+
+            assertEquals(listOf(COMIC_ID to 4), env.remote.movedIds)
+            assertTrue(env.remote.collectedIds.isEmpty())
+            assertTrue(env.local.added.isEmpty())
+            assertEquals(listOf(Triple(42, COMIC_ID, 4)), env.local.moved)
+            assertNull(env.viewModel.favoriteFolderPicker.value)
+        }
+
+    @Test
+    fun `switching accounts dismisses folder choices and drops a tap from the old picker`() = runTest(scheduler) {
+        val env = environment()
+        env.local.updateFolders(42, mapOf("4" to "精读"))
+        env.prepare(comic(isCollected = false))
+        env.viewModel.openFavoriteFolderPicker(COMIC_ID)
+        advanceUntilIdle()
+
+        env.session.switchAccount(43)
+        env.viewModel.collectToFolder(COMIC_ID, folderId = 4)
+        advanceUntilIdle()
+
+        assertNull(env.viewModel.favoriteFolderPicker.value)
+        assertTrue(env.remote.movedIds.isEmpty())
+        assertTrue(env.local.added.isEmpty())
+    }
+
     private fun TestEnvironment.prepare(comic: Comic) {
         viewModel.prepareDetail(comic)
         scheduler.runCurrent()
@@ -304,12 +416,23 @@ class ComicDetailViewModelTest {
         return messages
     }
 
-    private fun environment(commentKeywords: MutableStateFlow<List<String>> = MutableStateFlow(emptyList())): TestEnvironment {
+    private fun environment(
+        commentKeywords: MutableStateFlow<List<String>> = MutableStateFlow(emptyList()),
+        remoteFolders: Map<Int, String> = emptyMap(),
+    ): TestEnvironment {
         val repository = StubComicRepository()
         val toastManager = ToastManager()
         val local = FakeFavoriteLocalData()
         val session = TestFavoriteSession(accountId = 42)
         val remote = FakeFavoriteRemoteMutation()
+        val folderRequests = mutableListOf<Pair<Int, Int>>()
+        val remoteQuery = object : FavoriteRemoteQuery {
+            override suspend fun getFavorites(folderId: Int, page: Int): FavoriteRemotePage {
+                folderRequests += folderId to page
+                return FavoriteRemotePage(emptyList(), remoteFolders, totalItems = 0, totalPages = 1)
+            }
+            override suspend fun getMetadata(albumId: Int): FavoriteMetadataPayload = error("Unexpected metadata request")
+        }
         val downloadDao = RecordingDownloadDao()
         val downloadJob = SupervisorJob()
         val enqueuedBatches = mutableListOf<List<Int>>()
@@ -360,11 +483,15 @@ class ComicDetailViewModelTest {
                         }
                     }
                 ),
+                loadFavoriteFolderChoices = LoadFavoriteFolderChoices(local, remoteQuery, session, local),
+                moveFavorites = MoveFavorites(remote, local, session, com.par9uet.jm.favorites.alwaysNetworkLocalModeStatus(), com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate()),
+                consumeFavoriteFolderHint = { false },
             ),
             toastManager = toastManager,
             local = local,
             session = session,
             remote = remote,
+            folderRequests = folderRequests,
             downloadDao = downloadDao,
             downloadJob = downloadJob,
             enqueuedBatches = enqueuedBatches,
@@ -429,6 +556,7 @@ class ComicDetailViewModelTest {
         val local: FakeFavoriteLocalData,
         val session: TestFavoriteSession,
         val remote: FakeFavoriteRemoteMutation,
+        val folderRequests: List<Pair<Int, Int>>,
         val downloadDao: RecordingDownloadDao,
         val downloadJob: kotlinx.coroutines.CompletableJob,
         val enqueuedBatches: MutableList<List<Int>>,
@@ -504,7 +632,9 @@ class ComicDetailViewModelTest {
             moved += Triple(accountId, albumId, folderId)
         }
 
-        override suspend fun cacheFolder(accountId: Int, folderId: Int, name: String) = Unit
+        override suspend fun cacheFolder(accountId: Int, folderId: Int, name: String) {
+            updateFolders(accountId, getCachedFolders(accountId) + (folderId.toString() to name))
+        }
         override suspend fun removeFolder(accountId: Int, folderId: Int) = Unit
         override suspend fun renameFolder(accountId: Int, folderId: Int, name: String) = Unit
         override fun observeTagCounts(accountId: Int, folderId: Int): Flow<Map<String, Int>> = flowOf(emptyMap())

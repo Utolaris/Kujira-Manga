@@ -49,6 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import com.par9uet.jm.core.performLongPressHaptic
+import com.par9uet.jm.core.performTickHaptic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,6 +63,7 @@ import com.par9uet.jm.ui.glass.AppGlassTopBar
 import com.par9uet.jm.ui.glass.ChromeMode
 import com.par9uet.jm.ui.glass.GlassConfirmDialog
 import com.par9uet.jm.ui.glass.GlassTopBarModeTransition
+import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.download.model.DownloadItemGroup
 import com.par9uet.jm.ui.viewModel.DownloadViewModel
@@ -70,6 +74,7 @@ fun DownloadScreen(
     downloadViewModel: DownloadViewModel = koinActivityViewModel(),
 ) {
     val mainNavController = LocalMainNavController.current
+    val view = LocalView.current
     val completeGroups by downloadViewModel.completeGroups.collectAsState()
     val activeGroups by downloadViewModel.activeGroups.collectAsState()
     val errorGroups by downloadViewModel.errorGroups.collectAsState()
@@ -144,6 +149,10 @@ fun DownloadScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (activeCount > 0) {
+                        val hasRunningOrPending = activeGroups.any {
+                            it.status == com.par9uet.jm.download.model.DownloadItemStatus.DOWNLOADING ||
+                                it.status == com.par9uet.jm.download.model.DownloadItemStatus.PENDING
+                        }
                         item(key = "active_header") {
                             DownloadSectionHeader(
                                 title = "正在缓存",
@@ -151,14 +160,38 @@ fun DownloadScreen(
                                 expanded = activeExpanded,
                                 onClick = { activeExpanded = !activeExpanded },
                                 accentColor = MaterialTheme.colorScheme.primary,
-                                icon = Icons.Rounded.Schedule
+                                icon = Icons.Rounded.Schedule,
+                                trailingAction = if (!editState.editing) {
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                view.performTickHaptic()
+                                                if (hasRunningOrPending) {
+                                                    downloadViewModel.pauseItems(activeItemIds)
+                                                } else {
+                                                    downloadViewModel.resumeItems(activeItemIds)
+                                                }
+                                            },
+                                            modifier = Modifier.size(36.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hasRunningOrPending) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (hasRunningOrPending) "全部暂停" else "全部继续",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                } else null,
                             )
                         }
                         item(key = "active_content") {
+                            val enterMs = if (motionEnabled()) 180 else 0
+                            val exitMs = if (motionEnabled()) 140 else 0
                             AnimatedVisibility(
                                 visible = activeExpanded,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+                                enter = expandVertically(tween(enterMs)) + fadeIn(tween(enterMs)),
+                                exit = shrinkVertically(tween(exitMs)) + fadeOut(tween(exitMs)),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     activeGroups.forEach { group ->
@@ -170,12 +203,24 @@ fun DownloadScreen(
                                                 selected = editState.selectedIds.containsAll(group.itemIds),
                                                 onClick = {
                                                     if (editState.editing) {
+                                                        view.performTickHaptic()
                                                         downloadViewModel.toggleSelected(group.itemIds)
                                                     } else {
                                                         mainNavController.navigate("downloadComicDetail/${group.id}")
                                                     }
                                                 },
-                                                onLongClick = { downloadViewModel.enterEdit(group.itemIds) },
+                                                onLongClick = {
+                                                    view.performLongPressHaptic()
+                                                    downloadViewModel.enterEdit(group.itemIds)
+                                                },
+                                                onPause = {
+                                                    view.performTickHaptic()
+                                                    downloadViewModel.pauseItems(group.itemIds)
+                                                },
+                                                onResume = {
+                                                    view.performTickHaptic()
+                                                    downloadViewModel.resumeItems(group.itemIds)
+                                                },
                                                 onCancel = { downloadViewModel.deleteMany(group.itemIds) }
                                             )
                                         }
@@ -197,10 +242,12 @@ fun DownloadScreen(
                             )
                         }
                         item(key = "complete_content") {
+                            val enterMs = if (motionEnabled()) 180 else 0
+                            val exitMs = if (motionEnabled()) 140 else 0
                             AnimatedVisibility(
                                 visible = completeExpanded,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+                                enter = expandVertically(tween(enterMs)) + fadeIn(tween(enterMs)),
+                                exit = shrinkVertically(tween(exitMs)) + fadeOut(tween(exitMs)),
                             ) {
                                 CompletedGrid(
                                     groups = completeGroups,
@@ -209,12 +256,14 @@ fun DownloadScreen(
                                     gridColumns = miscSettings.gridColumns.download,
                                     onClick = { group ->
                                         if (editState.editing) {
+                                            view.performTickHaptic()
                                             downloadViewModel.toggleSelected(group.itemIds)
                                         } else {
                                             mainNavController.navigate("downloadComicDetail/${group.id}")
                                         }
                                     },
                                     onLongClick = { group ->
+                                        view.performLongPressHaptic()
                                         downloadViewModel.enterEdit(group.itemIds)
                                     }
                                 )
@@ -234,10 +283,12 @@ fun DownloadScreen(
                             )
                         }
                         item(key = "error_content") {
+                            val enterMs = if (motionEnabled()) 180 else 0
+                            val exitMs = if (motionEnabled()) 140 else 0
                             AnimatedVisibility(
                                 visible = errorExpanded,
-                                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
-                                exit = shrinkVertically(tween(160)) + fadeOut(tween(160)),
+                                enter = expandVertically(tween(enterMs)) + fadeIn(tween(enterMs)),
+                                exit = shrinkVertically(tween(exitMs)) + fadeOut(tween(exitMs)),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     errorGroups.forEach { group ->
@@ -249,12 +300,20 @@ fun DownloadScreen(
                                                 selected = editState.selectedIds.containsAll(group.itemIds),
                                                 onClick = {
                                                     if (editState.editing) {
+                                                        view.performTickHaptic()
                                                         downloadViewModel.toggleSelected(group.itemIds)
                                                     } else {
                                                         mainNavController.navigate("downloadComicDetail/${group.id}")
                                                     }
                                                 },
-                                                onLongClick = { downloadViewModel.enterEdit(group.itemIds) },
+                                                onLongClick = {
+                                                    view.performLongPressHaptic()
+                                                    downloadViewModel.enterEdit(group.itemIds)
+                                                },
+                                                onRetry = {
+                                                    view.performTickHaptic()
+                                                    downloadViewModel.retryGroup(group.id)
+                                                },
                                                 onCancel = { downloadViewModel.deleteMany(group.itemIds) }
                                             )
                                         }
@@ -385,11 +444,12 @@ private fun DownloadSectionHeader(
     expanded: Boolean,
     onClick: () -> Unit,
     accentColor: androidx.compose.ui.graphics.Color,
-    icon: androidx.compose.ui.graphics.vector.ImageVector
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(200),
+        animationSpec = tween(if (motionEnabled()) 180 else 0),
         label = "download-section-icon-rotation",
     )
     Surface(
@@ -424,6 +484,9 @@ private fun DownloadSectionHeader(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
+            if (trailingAction != null) {
+                trailingAction()
+            }
             // Center the count chip with the title row; BadgedBox anchors to an empty slot
             // and leaves the digit visually off the title's vertical center.
             if (count > 0) {

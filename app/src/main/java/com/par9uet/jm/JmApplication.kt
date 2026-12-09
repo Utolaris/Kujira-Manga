@@ -42,6 +42,18 @@ class JmApplication : Application(), ImageLoaderFactory {
             modules(moduleList)
         }
 
+        // 切网防抖统一清理空闲连接池、DoH 缓存/连接池并刷新 CDN 健康探针，避免多次驱逐刚建好的新连接。
+        runCatching {
+            val koin = org.koin.core.context.GlobalContext.get()
+            val pool = koin.get<okhttp3.ConnectionPool>()
+            val dohManager = koin.get<com.par9uet.jm.network.DohManager>()
+            val imageHostHealthManager = koin.get<com.par9uet.jm.image.JmImageHostHealthManager>()
+            com.par9uet.jm.network.NetworkConnectivityWatcher.install(this, pool) {
+                dohManager.onNetworkChanged()
+                imageHostHealthManager.onNetworkChanged()
+            }
+        }
+
         // WebSettings.getDefaultUserAgent() 会初始化 WebView，必须在主线程跑一次；
         // 之后请求层只读缓存，把 SDK 硬编码的 Android 9 / Chrome 91 UA 换成设备真实的 WebView UA。
         DeviceWebViewUserAgent.warmUp(this)

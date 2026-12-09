@@ -15,6 +15,10 @@ interface FavoriteLocalMutation {
 
     suspend fun cacheFolder(accountId: Int, folderId: Int, name: String)
 
+    suspend fun cacheFolders(accountId: Int, folders: Map<Int, String>) {
+        folders.forEach { (folderId, name) -> cacheFolder(accountId, folderId, name) }
+    }
+
     suspend fun removeFolder(accountId: Int, folderId: Int)
 
     suspend fun renameFolder(accountId: Int, folderId: Int, name: String)
@@ -34,6 +38,7 @@ interface FavoriteLocalSync {
         remoteItems: List<FavoriteRemoteItem>,
         remoteFolders: Map<Int, String>,
         syncedAt: Long,
+        folderSnapshotStartedAt: Long = syncedAt,
     ): FavoriteSyncDelta
 
     suspend fun replaceAllSnapshot(
@@ -44,6 +49,7 @@ interface FavoriteLocalSync {
         syncedAt: Long,
         forceRefreshedAt: Long,
         folderMemberships: Map<Int, List<Int>> = emptyMap(),
+        folderSnapshotStartedAt: Long = syncedAt,
     )
 
     suspend fun applyMetadata(accountId: Int, payload: FavoriteMetadataPayload, syncedAt: Long)

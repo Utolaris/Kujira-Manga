@@ -5,6 +5,7 @@ import com.par9uet.jm.image.JM_IMAGE_HOST_COOLDOWN_MILLIS
 import com.par9uet.jm.image.JmImageHostHealth
 import com.par9uet.jm.image.JmImageHostHealthStore
 import com.par9uet.jm.image.normalizeJmImageHost
+import com.par9uet.jm.core.network.isJmCommentEmojiPath
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.HttpUrl
 
@@ -33,6 +34,11 @@ class CoverImageHostResolver internal constructor(
 
     fun coverUrls(comicId: Int, remoteHost: String?): List<String> = candidateHosts(remoteHost)
         .map { host -> buildJmCoverUrl(host, comicId) }
+
+    internal fun commentEmojiUrls(path: String, remoteHost: String?): List<String> {
+        if (!isJmCommentEmojiPath(path)) return emptyList()
+        return candidateHosts(remoteHost).take(3).map { host -> "https://$host$path" }
+    }
 
     /** 文章图片保留完整路径和查询，只对 JM 图床启用同一份测速排序及串行镜像回退。 */
     fun articleUrls(rawUrl: String, remoteHost: String?): List<String> {

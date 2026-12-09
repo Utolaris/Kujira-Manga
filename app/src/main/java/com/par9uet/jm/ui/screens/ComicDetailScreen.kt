@@ -6,8 +6,6 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -43,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.par9uet.jm.ui.components.MotionTextButton as TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +69,7 @@ import androidx.compose.ui.unit.em
 import com.par9uet.jm.ui.components.BackIconButton
 import com.par9uet.jm.data.models.Comment
 import com.par9uet.jm.session.SessionReadiness
+import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.components.ChapterMultiSelectDialog
 import com.par9uet.jm.ui.components.CoverBlurredBackground
 import com.par9uet.jm.ui.components.buildComicDetailText
@@ -79,16 +79,21 @@ import com.par9uet.jm.ui.glass.GlassModal
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
 import com.par9uet.jm.ui.models.LocalComicDetailLoader
+import com.par9uet.jm.ui.models.LocalDetailEntry
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
 import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
+import com.par9uet.jm.ui.glass.GlassBackdropFreezeEffect
 import com.par9uet.jm.ui.interaction.detailEntryContent
+import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.screens.tabScreen.FavoritesToolbarDefaults
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.ComicTrackingViewModel
 import com.par9uet.jm.ui.viewModel.ComicDetailViewModel
 import com.par9uet.jm.utils.formatAlbumAddTimeDisplay
 import androidx.paging.LoadState
+import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinActivityViewModel
@@ -96,6 +101,13 @@ import org.koin.compose.viewmodel.koinActivityViewModel
 internal val ComicDetailHorizontalPadding = 10.dp
 /** 详情页内容分区间距（header→tag 组、tag→评论等）。 */
 internal val ComicDetailSectionSpacing = 16.dp
+/** 详情进场动画前 62% 暂缓评论分页加载，避开转场首几帧竞争；设计参考 Hyper-PiliPlus。 */
+internal const val DetailEntryHeavyWorkThreshold = 0.62f
+
+internal fun shouldStartDetailHeavyWork(coverProgress: Float?, coverInFlight: Boolean): Boolean {
+    if (coverProgress == null || !coverInFlight) return true
+    return coverProgress >= DetailEntryHeavyWorkThreshold
+}
 @Composable
 internal fun ComicInfoListItem(
     modifier: Modifier = Modifier,
@@ -148,9 +160,11 @@ fun ComicDetailScreen(
     val commentGridState = rememberLazyGridState()
     val comicDetailState by comicDetailViewModel.comicDetailState.collectAsState()
     val collectState by comicDetailViewModel.collectComicState.collectAsState()
+    val folderPicker by comicDetailViewModel.favoriteFolderPicker.collectAsState()
     // The activity-scoped ViewModel can still hold another comic for one composition frame while
     // a direct route change is starting. Never render a seed or toolbar title for that old id.
     val requestedComic = comicDetailState.data?.takeIf { it.id == id }
+    val picker = folderPicker?.takeIf { it.comicId == requestedComic?.id }
     val authState by comicDetailViewModel.authState.collectAsState()
     val trackingState by trackingViewModel.state.collectAsState()
     LaunchedEffect(id, requestedComic?.comicChapterList) {
@@ -160,14 +174,35 @@ fun ComicDetailScreen(
         if (authState == com.par9uet.jm.session.SessionReadiness.Unauthenticated) mainNavController.navigate("login")
         else trackingViewModel.toggle()
     }
-    val commentLazyPagingItems = remember(id, comicDetailViewModel) {
-        comicDetailViewModel.commentPager(id)
+    val detailEntry = LocalDetailEntry.current
+    var commentsEntryReady by remember(id) {
+        mutableStateOf(
+            shouldStartDetailHeavyWork(
+                coverProgress = detailEntry?.coverProgress,
+                coverInFlight = detailEntry?.coverInFlight ?: false,
+            ),
+        )
+    }
+    LaunchedEffect(id, detailEntry) {
+        if (!commentsEntryReady) {
+            snapshotFlow {
+                shouldStartDetailHeavyWork(
+                    coverProgress = detailEntry?.coverProgress,
+                    coverInFlight = detailEntry?.coverInFlight ?: false,
+                )
+            }.first { it }
+            commentsEntryReady = true
+        }
+    }
+    val commentLazyPagingItems = remember(id, comicDetailViewModel, commentsEntryReady) {
+        if (commentsEntryReady) comicDetailViewModel.commentPager(id) else emptyFlow<PagingData<Comment>>()
     }.collectAsLazyPagingItems()
     // 返回详情页时后台刷新评论：缓存列表先原样显示（VM 侧 per-id cachedIn），
     // 等列表就绪再 refresh，新评论经 paging diff 从顶部插入、旧评论下移。
     // rememberSaveable 跨导航存活，用于区分「首次进入」（等初始加载即可）和「返回」。
     var commentsLoadedOnce by rememberSaveable(id) { mutableStateOf(false) }
-    LaunchedEffect(id) {
+    LaunchedEffect(id, commentsEntryReady) {
+        if (!commentsEntryReady) return@LaunchedEffect
         snapshotFlow { commentLazyPagingItems.loadState.refresh to commentLazyPagingItems.itemCount }
             .first { (refresh, count) -> refresh is LoadState.NotLoading && count > 0 }
         if (commentsLoadedOnce) {
@@ -186,7 +221,7 @@ fun ComicDetailScreen(
     var coverDetailInfoText by remember { mutableStateOf("") }
     var coverDetailLoading by remember { mutableStateOf(false) }
     com.par9uet.jm.ui.interaction.BlockDetailDrag(
-        showDownloadChapterDialog || showTitleDialog || showCoverDetailDialog ||
+        picker != null || showDownloadChapterDialog || showTitleDialog || showCoverDetailDialog ||
             detailBottomState.mode == DetailBottomMode.COMMENT,
     )
     val coverDetailScope = rememberCoroutineScope()
@@ -219,6 +254,15 @@ fun ComicDetailScreen(
         }
     }
 
+    fun toggleFavorite(comic: Comic) = requireLogin {
+        if (comic.isCollect) comicDetailViewModel.unCollect(comic.id)
+        else comicDetailViewModel.collect(comic.id)
+    }
+
+    DisposableEffect(id, comicDetailViewModel) {
+        onDispose { comicDetailViewModel.dismissFavoriteFolderPicker(id) }
+    }
+
     fun searchTag(tag: String) {
         mainNavController.navigate("comicSearchResult/${Uri.encode(tag)}")
     }
@@ -245,13 +289,13 @@ fun ComicDetailScreen(
     // 两组悬浮玻璃，不必再预留一整条底栏，否则评论滑到底会露出大块主题背景「白框」。
     val tabletEnabled = LocalTabletLayoutEnabled.current
     val windowSize = LocalWindowInfo.current.containerSize
+    val windowWidthDp = with(LocalDensity.current) { windowSize.width.toDp() }
     val isTabletChrome = with(LocalDensity.current) {
-        useDetailColumns(tabletEnabled, windowSize.width.toDp(), windowSize.height.toDp())
+        useDetailColumns(tabletEnabled, windowWidthDp, windowSize.height.toDp())
     }
+    val useSplitBottomBar = useSplitTabletBottomBar(tabletEnabled, windowWidthDp)
 
-    // COMMENT mode consumes Back so it never pops ComicDetail; ACTIONS falls through to
-    // normal navigation Back behavior. HierarchicalBackHandler keeps the page whole during
-    // a held side-back gesture instead of the system scale-out preview.
+    // Back closes the composer in COMMENT mode and exits the detail in ACTIONS mode.
     HierarchicalBackHandler(enabled = detailBottomState.mode == DetailBottomMode.COMMENT) {
         exitCommentMode()
     }
@@ -264,7 +308,7 @@ fun ComicDetailScreen(
 
     val displayedColumns = isTabletChrome
     val detailContentBottomPadding = detailBarHeight + detailBarBottomPadding
-    val detailBodyBottomInset = detailLayoutBottomInset(tabletEnabled,
+    val detailBodyBottomInset = detailLayoutBottomInset(useSplitBottomBar,
         detailBottomState.mode == DetailBottomMode.COMMENT, navigationBarInset, detailBarHeight)
     GlassCaptureHost(
         modifier = Modifier.fillMaxSize(),
@@ -435,6 +479,7 @@ fun ComicDetailScreen(
             }
         },
         overlayContent = {
+            GlassBackdropFreezeEffect(active = detailEntry?.coverInFlight == true)
             val comic = requestedComic
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 // 顶栏整体去除（对齐 animeko 透明顶栏）：只保留左右两个浮动玻璃钮,
@@ -482,11 +527,11 @@ fun ComicDetailScreen(
                     }
                 }
                 if (comic != null) {
+                    val barDuration = if (motionEnabled()) 160 else 0
                     AnimatedContent(
                         targetState = detailBottomState.mode,
                         transitionSpec = {
-                            (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith
-                                (fadeOut(tween(220)) + slideOutHorizontally(tween(220)) { -it / 14 })
+                            fadeIn(tween(barDuration)) togetherWith fadeOut(tween(barDuration))
                         },
                         modifier = Modifier.fillMaxSize(),
                         label = "comic-detail-bottom-mode",
@@ -497,7 +542,7 @@ fun ComicDetailScreen(
                                 .padding(bottom = detailBarBottomPadding),
                         ) {
                             when (targetMode) {
-                                DetailBottomMode.ACTIONS -> if (tabletEnabled) {
+                                DetailBottomMode.ACTIONS -> if (useSplitBottomBar) {
                                     ComicDetailTabletBottomBar(
                                         modifier = Modifier
                                             .fillMaxSize(),
@@ -506,15 +551,9 @@ fun ComicDetailScreen(
                                         collectEnabled = !collectState.isLoading &&
                                             authState != SessionReadiness.Restoring && authState != SessionReadiness.Unknown,
                                         lastReadChapterId = comicDetailViewModel.lastReadChapterId(comic),
-                                        onCollect = {
-                                            requireLogin {
-                                                if (comic.isCollect) {
-                                                    comicDetailViewModel.unCollect(comic.id)
-                                                } else {
-                                                    // 直接进默认收藏夹（「全部」），不再弹选择框。
-                                                    comicDetailViewModel.collect(comic.id)
-                                                }
-                                            }
+                                        onCollect = { toggleFavorite(comic) },
+                                        onChooseFavoriteFolder = {
+                                            requireLogin { comicDetailViewModel.openFavoriteFolderPicker(comic.id) }
                                         },
                                         onRelated = { mainNavController.navigate("comicRelate") },
                                         onDownload = {
@@ -550,15 +589,9 @@ fun ComicDetailScreen(
                                         collectEnabled = !collectState.isLoading &&
                                             authState != SessionReadiness.Restoring && authState != SessionReadiness.Unknown,
                                         lastReadChapterId = comicDetailViewModel.lastReadChapterId(comic),
-                                        onCollect = {
-                                            requireLogin {
-                                                if (comic.isCollect) {
-                                                    comicDetailViewModel.unCollect(comic.id)
-                                                } else {
-                                                    // 直接进默认收藏夹（「全部」），不再弹选择框。
-                                                    comicDetailViewModel.collect(comic.id)
-                                                }
-                                            }
+                                        onCollect = { toggleFavorite(comic) },
+                                        onChooseFavoriteFolder = {
+                                            requireLogin { comicDetailViewModel.openFavoriteFolderPicker(comic.id) }
                                         },
                                         onRelated = { mainNavController.navigate("comicRelate") },
                                         onDownload = {
@@ -605,6 +638,18 @@ fun ComicDetailScreen(
                             }
                     }
                 }
+            }
+            if (picker != null && comic != null) {
+                FavoriteFolderDialog(
+                    folders = picker.folders,
+                    moving = comic.isCollect,
+                    isLoading = picker.isLoading,
+                    isSubmitting = picker.isSubmitting,
+                    errorMessage = picker.errorMessage,
+                    onChoose = { folderId -> comicDetailViewModel.collectToFolder(id, folderId) },
+                    onRetry = { comicDetailViewModel.openFavoriteFolderPicker(id) },
+                    onDismiss = { comicDetailViewModel.dismissFavoriteFolderPicker(id) },
+                )
             }
             if (showDownloadChapterDialog && comic != null) {
                 ChapterMultiSelectDialog(

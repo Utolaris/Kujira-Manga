@@ -7,7 +7,9 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
@@ -15,7 +17,11 @@ object NavigationMotion {
     const val HierarchicalSpringStiffness = 700f
     const val HierarchicalSpringDampingRatio = 1f
     const val BackgroundParallaxFraction = 0.35f
-    const val MainTabAnimationDurationMillis = 320
+    const val MainTabAnimationDurationMillis = 220
+    const val ReaderEnterSettleDelayMillis = 240L
+    const val HorizontalTransitionArg = "horizontal"
+    const val VerticalTransitionArg = "vertical"
+    const val VerticalFromTopTransitionArg = "vertical_top"
 
     val HierarchicalSpring: FiniteAnimationSpec<IntOffset> = spring(
         stiffness = HierarchicalSpringStiffness,
@@ -26,6 +32,13 @@ object NavigationMotion {
         durationMillis = MainTabAnimationDurationMillis,
         easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
     )
+
+    fun isVerticalFromBottomTransition(value: String?): Boolean = value == VerticalTransitionArg
+
+    fun isVerticalFromTopTransition(value: String?): Boolean = value == VerticalFromTopTransitionArg
+
+    fun isVerticalTransition(value: String?): Boolean =
+        isVerticalFromBottomTransition(value) || isVerticalFromTopTransition(value)
 
     fun hierarchicalEnter(): EnterTransition = slideInHorizontally(
         animationSpec = HierarchicalSpring,
@@ -51,15 +64,27 @@ object NavigationMotion {
         targetOffsetX = { fullWidth -> fullWidth },
     )
 
-    /**
-     * 侧滑预测性返回的进/出动画。必须与 [hierarchicalPopEnter]/[hierarchicalPopExit] 一致：
-     * navigation-compose 2.8+ 在 predictive back 进行中会改走 predictivePop*，默认实现是
-     * scaleOut（屏幕中部缩小淡出），与本项目的水平 Spring 不是一套语言。
-     * swipeEdge 目前不参与偏移：nagram 式 pop 固定向右退出。
-     */
-    fun predictivePopEnter(@Suppress("UNUSED_PARAMETER") swipeEdge: Int): EnterTransition =
-        hierarchicalPopEnter()
+    fun verticalChapterEnter(): EnterTransition = slideInVertically(
+        animationSpec = HierarchicalSpring,
+        initialOffsetY = { fullHeight -> fullHeight },
+    )
 
-    fun predictivePopExit(@Suppress("UNUSED_PARAMETER") swipeEdge: Int): ExitTransition =
-        hierarchicalPopExit()
+    fun verticalChapterExit(): ExitTransition = slideOutVertically(
+        animationSpec = HierarchicalSpring,
+        targetOffsetY = { fullHeight ->
+            -(fullHeight * BackgroundParallaxFraction).roundToInt()
+        },
+    )
+
+    fun verticalChapterFromTopEnter(): EnterTransition = slideInVertically(
+        animationSpec = HierarchicalSpring,
+        initialOffsetY = { fullHeight -> -fullHeight },
+    )
+
+    fun verticalChapterFromTopExit(): ExitTransition = slideOutVertically(
+        animationSpec = HierarchicalSpring,
+        targetOffsetY = { fullHeight ->
+            (fullHeight * BackgroundParallaxFraction).roundToInt()
+        },
+    )
 }

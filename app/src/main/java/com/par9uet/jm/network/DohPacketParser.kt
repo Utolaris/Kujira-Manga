@@ -8,18 +8,28 @@ internal data class DohDnsRecord(
     val ttlSeconds: Long,
 )
 
+internal class DohAuthoritativeNegativeException(
+    val rcode: Int,
+    message: String,
+) : UnknownHostException(message)
+
 /** Small, strict parser for the DNS wire responses returned by a DoH endpoint. */
 internal object DohPacketParser {
     const val CLASS_IN = 1
     const val TYPE_A = 1
     const val TYPE_AAAA = 28
+    const val RCODE_NXDOMAIN = 3
     private const val DNS_HEADER_SIZE = 12
 
     fun parse(bytes: ByteArray, requestedType: Int): List<DohDnsRecord> {
         if (bytes.size < DNS_HEADER_SIZE) throw UnknownHostException("DoH 响应不完整")
         val flags = bytes.u16(2)
-        if ((flags and 0x000f) != 0) {
-            throw UnknownHostException("DoH 解析失败，rcode=${flags and 0x000f}")
+        val rcode = flags and 0x000f
+        if (rcode == RCODE_NXDOMAIN) {
+            throw DohAuthoritativeNegativeException(rcode, "DoH 解析失败，域名不存在 (NXDOMAIN)")
+        }
+        if (rcode != 0) {
+            throw UnknownHostException("DoH 解析失败，rcode=$rcode")
         }
         val questionCount = bytes.u16(4)
         val answerCount = bytes.u16(6)

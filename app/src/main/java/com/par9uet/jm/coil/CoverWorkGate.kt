@@ -40,6 +40,7 @@ internal class CoverWorkGate(active: Boolean = true, visible: Boolean = true, sc
 internal class CoverDecodeScheduler(
     maxParallelism: Int = 1,
     diskMaxParallelism: Int = maxParallelism,
+    scrollingDiskMaxParallelism: Int = diskMaxParallelism,
     private val paceIdle: Boolean = true,
     private val awaitFrame: suspend () -> Unit = {},
 ) {
@@ -49,6 +50,11 @@ internal class CoverDecodeScheduler(
     } else {
         Semaphore(diskMaxParallelism)
     }
+    private val scrollingDiskPermits = if (scrollingDiskMaxParallelism >= diskMaxParallelism) {
+        diskPermits
+    } else {
+        Semaphore(scrollingDiskMaxParallelism.coerceAtLeast(1))
+    }
 
     suspend fun <T> decode(
         gate: CoverWorkGate,
@@ -56,23 +62,39 @@ internal class CoverDecodeScheduler(
         block: suspend () -> T,
     ): T {
         // Disk/local cache hits must remain visible during a fling; they share a bounded
-        // background decode budget. Newly fetched network images wait for scrolling to settle.
+        // background decode budget and tighten concurrency while scrolling to keep frames smooth.
+        // Newly fetched network images wait for scrolling to settle.
         val isDisk = dataSource != DataSource.NETWORK
         val allowWhileScrolling = isDisk
-        val permits = if (isDisk) diskPermits else networkPermits
         while (true) {
             gate.awaitDecodeReady(allowWhileScrolling)
-            permits.withPermit {
-                // Visibility can change while queued behind another decode.
-                if (gate.isDecodeReady(allowWhileScrolling)) {
-                    val result = block()
-                    // Hold the permit through publication pacing during scroll (or when paceIdle
-                    // is enabled): fast disk decodes during a fling will not burst into one frame,
-                    // while idle page entry publishes concurrently.
-                    if (paceIdle || gate.isScrolling) {
-                        awaitFrame()
+            val useScrollingThrottle = isDisk && gate.isScrolling && scrollingDiskPermits !== diskPermits
+            val permits = if (isDisk) diskPermits else networkPermits
+            if (useScrollingThrottle) {
+                scrollingDiskPermits.withPermit {
+                    permits.withPermit {
+                        if (gate.isDecodeReady(allowWhileScrolling)) {
+                            val result = block()
+                            if (paceIdle || gate.isScrolling) {
+                                awaitFrame()
+                            }
+                            return result
+                        }
                     }
-                    return result
+                }
+            } else {
+                permits.withPermit {
+                    // Visibility can change while queued behind another decode.
+                    if (gate.isDecodeReady(allowWhileScrolling)) {
+                        val result = block()
+                        // Hold the permit through publication pacing during scroll (or when paceIdle
+                        // is enabled): fast disk decodes during a fling will not burst into one frame,
+                        // while idle page entry publishes concurrently.
+                        if (paceIdle || gate.isScrolling) {
+                            awaitFrame()
+                        }
+                        return result
+                    }
                 }
             }
         }

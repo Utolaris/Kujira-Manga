@@ -15,6 +15,7 @@ import com.par9uet.jm.storage.LocalSettingManager
 import com.par9uet.jm.repository.impl.ComicRepositoryImpl
 import com.par9uet.jm.network.EmbeddedClientManager
 import com.par9uet.jm.reader.ReaderImagePipeline
+import com.par9uet.jm.reader.ReaderPagePipeline
 import com.par9uet.jm.session.AuthenticatedSessionGate
 import com.par9uet.jm.ui.viewModel.ComicDetailViewModel
 import com.par9uet.jm.ui.viewModel.ComicReadViewModel
@@ -75,12 +76,25 @@ val comicModule = module {
             cacheBudgetMb = settings.cacheBudgetMb,
             downloadExemptFromCacheLimit = settings.downloadExemptFromCacheLimit,
         )
-    }
+    } bind ReaderPagePipeline::class
 
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { SearchViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { WeekViewModel(get(), get()) }
-    viewModel { ComicDetailViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { ComicReadViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel {
+        ComicDetailViewModel(
+            get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+            loadFavoriteFolderChoices = get(),
+            moveFavorites = get(),
+            consumeFavoriteFolderHint = get<LocalSettingManager>()::consumeFavoriteFolderHint,
+        )
+    }
+    viewModel {
+        ComicReadViewModel(
+            get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+            loadFavoriteFolderChoices = get(),
+            moveFavorites = get(),
+        )
+    }
     viewModel { ExtractCodeViewModel(get(), get()) }
 }

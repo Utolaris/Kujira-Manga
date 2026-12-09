@@ -194,6 +194,46 @@ class CoverWorkGateTest {
         scheduler.decode(CoverWorkGate(scrolling = true), DataSource.DISK) { "cached" }
         assertEquals(1, frameWaits)
     }
+
+    @Test fun scrollingDiskHitsTightenConcurrencyWhileIdleKeepsFullDiskParallelism() = runTest {
+        val scheduler = CoverDecodeScheduler(
+            maxParallelism = 2,
+            diskMaxParallelism = 3,
+            scrollingDiskMaxParallelism = 1,
+            paceIdle = false,
+        )
+        val releaseScroll = CompletableDeferred<Unit>()
+        var scrollStarted = 0
+        val scrollJobs = List(4) {
+            launch {
+                scheduler.decode(CoverWorkGate(scrolling = true), DataSource.DISK) {
+                    scrollStarted++
+                    releaseScroll.await()
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(1, scrollStarted)
+        releaseScroll.complete(Unit)
+        scrollJobs.forEach { it.join() }
+        assertEquals(4, scrollStarted)
+
+        val releaseIdle = CompletableDeferred<Unit>()
+        var idleStarted = 0
+        val idleJobs = List(4) {
+            launch {
+                scheduler.decode(CoverWorkGate(scrolling = false), DataSource.DISK) {
+                    idleStarted++
+                    releaseIdle.await()
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(3, idleStarted)
+        releaseIdle.complete(Unit)
+        idleJobs.forEach { it.join() }
+        assertEquals(4, idleStarted)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

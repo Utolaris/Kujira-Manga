@@ -33,6 +33,7 @@ import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.components.ComicContentTag
 import com.par9uet.jm.ui.components.ComicRoleTag
 import com.par9uet.jm.ui.components.ComicWorkTag
+import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.utils.shimmer
 import kotlin.math.roundToInt
 
@@ -101,10 +102,15 @@ private fun AnimatedChipRows(
     // 种子数据替换成完整标签时即使行数不变，也必须驱动新建的 Animatable。
     LaunchedEffect(chips, targetRows) {
         if (targetRows > TagInitialVisibleRows) {
-            revealed.animateTo(
-                targetRows.toFloat(),
-                tween(durationMillis = (targetRows - TagInitialVisibleRows) * 130 + 200, easing = LinearEasing),
-            )
+            if (!motionEnabled()) {
+                revealed.snapTo(targetRows.toFloat())
+            } else {
+                val duration = ((targetRows - TagInitialVisibleRows) * 45 + 140).coerceAtMost(280)
+                revealed.animateTo(
+                    targetRows.toFloat(),
+                    tween(durationMillis = duration, easing = LinearEasing),
+                )
+            }
         }
     }
     Layout(
@@ -192,10 +198,14 @@ internal fun ComicTagSection(
             val targetHeightPx = measuredHeightPx
             LaunchedEffect(comic.id, targetHeightPx) {
                 if (measuredRows > 0 && heightAnim.targetValue != targetHeightPx.toFloat()) {
-                    heightAnim.animateTo(
-                        targetHeightPx.toFloat(),
-                        spring(dampingRatio = 0.85f, stiffness = 200f),
-                    )
+                    if (!motionEnabled()) {
+                        heightAnim.snapTo(targetHeightPx.toFloat())
+                    } else {
+                        heightAnim.animateTo(
+                            targetHeightPx.toFloat(),
+                            spring(dampingRatio = 1f, stiffness = 500f),
+                        )
+                    }
                 }
             }
             Box(Modifier.fixedClipHeight(heightAnim.value.roundToInt())) {

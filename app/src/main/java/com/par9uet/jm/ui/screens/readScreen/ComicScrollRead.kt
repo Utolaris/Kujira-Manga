@@ -5,10 +5,11 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,8 +25,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
 import com.par9uet.jm.ui.viewModel.ComicReadViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.CancellationException
@@ -97,12 +101,20 @@ fun ComicScrollRead(
     targetIndex: Int,
     zoomState: ReaderZoomState,
     comicReadViewModel: ComicReadViewModel = koinViewModel(),
+    hasPreviousChapter: Boolean = false,
+    previousChapterTitle: String? = null,
+    onEnterPreviousChapter: (() -> Unit)? = null,
+    hasNextChapter: Boolean = false,
+    nextChapterTitle: String? = null,
+    onEnterNextChapter: (() -> Unit)? = null,
     onUpdateSliderValue: (value: Float) -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     var currentIndexState by comicReadViewModel.currentIndexState
     val comicPicState by comicReadViewModel.comicPicState.collectAsState()
     val readTapMode by comicReadViewModel.readTapMode.collectAsState()
+    val networkGeneration by comicReadViewModel.networkGeneration.collectAsState()
+    val batchRetryGeneration by comicReadViewModel.manualRetryGeneration.collectAsState()
     val list = comicPicState.data.orEmpty()
         .distinctBy { "${it.comicId}_${it.originSrc}" }
     val context = LocalContext.current
@@ -194,60 +206,76 @@ fun ComicScrollRead(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
+    val tabletEnabled = LocalTabletLayoutEnabled.current
+    ReaderNextChapterPullContainer(
+        canPullPrevious = hasPreviousChapter && onEnterPreviousChapter != null && !zoomState.isZoomed,
+        previousChapterTitle = previousChapterTitle,
+        onEnterPreviousChapter = onEnterPreviousChapter,
+        canPullNext = hasNextChapter && onEnterNextChapter != null && !zoomState.isZoomed,
+        nextChapterTitle = nextChapterTitle,
+        onEnterNextChapter = onEnterNextChapter,
+        modifier = Modifier.fillMaxSize(),
     ) {
-        LazyColumn(
-            state = lazyListState,
-            userScrollEnabled = !zoomState.isZoomed,
-            modifier = Modifier
-                .fillMaxSize()
-                .readerGestures(
-                    zoomState = zoomState,
-                    onNormalTap = { position, viewportSize ->
-                        val useSideTap = readTapMode == "side"
-                        val isPrevious = if (useSideTap) {
-                            position.x < viewportSize.width / 3f
-                        } else {
-                            position.y < viewportSize.height / 3f
-                        }
-                        val isNext = if (useSideTap) {
-                            position.x > viewportSize.width * 2f / 3f
-                        } else {
-                            position.y > viewportSize.height * 2f / 3f
-                        }
-
-                        when {
-                            isPrevious -> {
-                                comicReadViewModel.prev(context)
-                                scrollToCurrentPage()
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // 平板横屏宽窗下将漫画阅读列限宽居中（与全站 840dp 阅读列一致），
+            // 避免竖版单页被拉伸到两倍屏幕高导致翻页跳漏与过度滚动。
+            val constrainPageWidth = tabletEnabled && maxWidth > maxHeight && maxWidth > 840.dp
+            LazyColumn(
+                state = lazyListState,
+                userScrollEnabled = !zoomState.isZoomed,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .readerGestures(
+                        zoomState = zoomState,
+                        onNormalTap = { position, viewportSize ->
+                            val useSideTap = readTapMode == "side"
+                            val isPrevious = if (useSideTap) {
+                                position.x < viewportSize.width / 3f
+                            } else {
+                                position.y < viewportSize.height / 3f
+                            }
+                            val isNext = if (useSideTap) {
+                                position.x > viewportSize.width * 2f / 3f
+                            } else {
+                                position.y > viewportSize.height * 2f / 3f
                             }
 
-                            isNext -> {
-                                comicReadViewModel.next(context)
-                                scrollToCurrentPage()
-                            }
+                            when {
+                                isPrevious -> {
+                                    comicReadViewModel.prev(context)
+                                    scrollToCurrentPage()
+                                }
 
-                            else -> comicReadViewModel.triggerToolBar()
-                        }
-                    },
-                    onZoomedCenterTap = comicReadViewModel::triggerToolBar
-                )
-        ) {
-            // index 进 key：同章出现重复/空 originSrc 时避免 Lazy 重复 key 崩溃。
-            itemsIndexed(list, key = { index, item ->
-                "${item.comicId}_${item.originSrc}_$index"
-            }) { _, item ->
-                ComicPicImage(
-                    comicPicImageState = item,
+                                isNext -> {
+                                    comicReadViewModel.next(context)
+                                    scrollToCurrentPage()
+                                }
+
+                                else -> comicReadViewModel.triggerToolBar()
+                            }
+                        },
+                        onZoomedCenterTap = comicReadViewModel::triggerToolBar
+                    )
+            ) {
+                // index 进 key：同章出现重复/空 originSrc 时避免 Lazy 重复 key 崩溃。
+                itemsIndexed(list, key = { index, item ->
+                    "${item.comicId}_${item.originSrc}_$index"
+                }) { _, item ->
+                    ComicPicImage(
+                        comicPicImageState = item,
                         modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(
-                            item.aspectRatio
-                        ),
-                    loadPage = comicReadViewModel::loadPageImage,
-                )
+                            .then(if (constrainPageWidth) Modifier.widthIn(max = 840.dp) else Modifier)
+                            .fillMaxWidth()
+                            .aspectRatio(
+                                item.aspectRatio
+                            ),
+                        networkGeneration = networkGeneration,
+                        batchRetryGeneration = batchRetryGeneration,
+                        onRetryAllFailed = comicReadViewModel::retryFailedPages,
+                        loadPage = comicReadViewModel::loadPageImage,
+                    )
+                }
             }
         }
     }

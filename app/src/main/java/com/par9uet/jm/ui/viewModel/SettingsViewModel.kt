@@ -284,7 +284,6 @@ class SettingsViewModel(
     fun applyGridColumns(home: Int, collect: Int, download: Int, history: Int, search: Int) =
         localSettingManager.applyGridColumns(home, collect, download, history, search)
 
-    /** 平板布局开关；写入后不再随窗口宽度自动变化。 */
     fun setCacheBudgetMb(mb: Int) = localSettingManager.setCacheBudgetMb(mb)
 
     fun setTabletLayoutEnabled(enabled: Boolean) =

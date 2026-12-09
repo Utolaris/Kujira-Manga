@@ -53,6 +53,7 @@ class SyncFavorites(
         log("FavoritesSync", "start account=$accountId folder=$folderId force=$force")
         return try {
             if (!session.isCurrent(sessionSnapshot)) return NetWorkResult.Error("登录账号已变化")
+            val folderSnapshotStartedAt = wallTimeMillis()
             val snapshot = fetchRemoteFavoriteSnapshot(
                 sessionSnapshot = sessionSnapshot,
                 folderId = scopeFolderId,
@@ -78,6 +79,7 @@ class SyncFavorites(
                         metadata = metadata.payloads,
                         syncedAt = syncedAt,
                         forceRefreshedAt = syncedAt,
+                        folderSnapshotStartedAt = folderSnapshotStartedAt,
                     )
                     localSync.markSyncSuccess(accountId, scopeFolderId, wallTimeMillis())
                 } ?: return NetWorkResult.Error("登录账号已变化")
@@ -104,6 +106,7 @@ class SyncFavorites(
                         remoteItems = snapshot.items,
                         remoteFolders = snapshot.folders,
                         syncedAt = syncedAt,
+                        folderSnapshotStartedAt = folderSnapshotStartedAt,
                     )
                 } ?: return NetWorkResult.Error("登录账号已变化")
                 val metadata = fetchFavoriteMetadata(

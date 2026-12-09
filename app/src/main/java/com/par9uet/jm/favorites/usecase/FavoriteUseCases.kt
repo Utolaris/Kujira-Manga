@@ -8,6 +8,7 @@ import com.par9uet.jm.favorites.model.FavoriteLocalQuery
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
 import com.par9uet.jm.core.SessionRecoveryException
+import com.par9uet.jm.core.model.LOCAL_MODE_UNAVAILABLE_MESSAGE
 import com.par9uet.jm.core.network.withAuthenticationRecovery
 import com.par9uet.jm.core.network.NetWorkResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,9 +35,11 @@ class CollectFavorite(
     suspend operator fun invoke(
         sessionSnapshot: FavoriteSessionSnapshot,
         comic: Comic,
+        folderId: Int = 0,
     ): NetWorkResult<Unit> {
         if (localOperationGate.isTransitioning()) return NetWorkResult.Error("收藏同步期间暂不可修改收藏夹")
         if (localMode.isLocalMode) {
+            if (folderId != 0) return NetWorkResult.Error(LOCAL_MODE_UNAVAILABLE_MESSAGE)
             com.par9uet.jm.utils.log(
                 "LocalModeSync",
                 "collect LOCAL album=${comic.id} account=${sessionSnapshot.accountId} gen=${sessionSnapshot.generation}",
@@ -67,14 +70,16 @@ class CollectFavorite(
             ) {
                 try {
                     session.withBoundRemoteSession(sessionSnapshot) {
-                        when (val result = remoteMutation.collectComic(comic.id)) {
+                        val result = if (folderId == 0) remoteMutation.collectComic(comic.id)
+                        else remoteMutation.moveComicToFolder(comic.id, folderId)
+                        when (result) {
                             is NetWorkResult.Error -> {
                                 com.par9uet.jm.utils.logError("LocalModeSync", "collect REMOTE failed album=${comic.id}: ${result.message}")
                                 result
                             }
                             is NetWorkResult.Success -> {
                                 val committed = session.withCurrentSession(sessionSnapshot) {
-                                    localMutation.addFromComic(sessionSnapshot.accountId, comic)
+                                    localMutation.addFromComic(sessionSnapshot.accountId, comic, folderId)
                                 }
                                 com.par9uet.jm.utils.log(
                                     "LocalModeSync",

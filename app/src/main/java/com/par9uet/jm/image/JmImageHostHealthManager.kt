@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
@@ -262,6 +263,7 @@ internal class JmImageHostHealthManager(
     // The bare default exists only for JVM tests that never touch the network.
     baseHttpClient: OkHttpClient = OkHttpClient.Builder().build(),
     private val store: JmImageHostHealthStore = JmImageHostHealthStore(),
+    observeSystemNetwork: Boolean = true,
 ) : JmImageHostHealth {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -273,12 +275,17 @@ internal class JmImageHostHealthManager(
         .callTimeout(4, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
+    private val activeProbeCalls = ConcurrentHashMap.newKeySet<Call>()
     private val refreshInFlight = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
     private val persistInFlight = AtomicBoolean(false)
     private val persistRequested = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
-    private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
+    private val connectivityManager = if (observeSystemNetwork) {
+        appContext.getSystemService(ConnectivityManager::class.java)
+    } else {
+        null
+    }
     private val activeNetwork = AtomicReference(connectivityManager?.activeNetwork)
     private val networkChangeGeneration = AtomicLong()
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -292,10 +299,14 @@ internal class JmImageHostHealthManager(
             if (activeNetwork.compareAndSet(network, null)) scheduleNetworkChanged()
         }
     }
-    private val callbackRegistered = runCatching {
-        connectivityManager?.registerDefaultNetworkCallback(networkCallback)
-        connectivityManager != null
-    }.getOrDefault(false)
+    private val callbackRegistered = if (observeSystemNetwork) {
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+            connectivityManager != null
+        }.getOrDefault(false)
+    } else {
+        false
+    }
 
     override val preferredHost: StateFlow<String?> = store.preferredHost
     override val networkGeneration: StateFlow<Long> = store.networkGeneration
@@ -343,8 +354,9 @@ internal class JmImageHostHealthManager(
     fun onNetworkChanged() {
         if (closed.get()) return
         store.onNetworkChanged()
-        probeClient.dispatcher.cancelAll()
-        probeClient.connectionPool.evictAll()
+        // 仅取消探针自身的 Call，避免与共享 baseHttpClient Dispatcher 的业务/备用请求互相误杀；
+        // 共享连接池的 evictAll() 统一由 NetworkConnectivityWatcher 在切网防抖点执行。
+        cancelActiveProbes()
         persistNow()
         scheduleRefresh()
     }
@@ -354,8 +366,13 @@ internal class JmImageHostHealthManager(
         if (callbackRegistered) {
             runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
         }
-        probeClient.dispatcher.cancelAll()
-        probeClient.connectionPool.evictAll()
+        cancelActiveProbes()
+    }
+
+    private fun cancelActiveProbes() {
+        activeProbeCalls.toList().forEach { call ->
+            runCatching { call.cancel() }
+        }
     }
 
     private fun scheduleRefresh() {
@@ -389,19 +406,21 @@ internal class JmImageHostHealthManager(
     }
 
     private suspend fun probe(host: String) {
+        val probeGeneration = networkGeneration.value
         val startedAt = SystemClock.elapsedRealtime()
         val request = Request.Builder()
             .url("https://$host$IMAGE_PROBE_PATH")
             .head()
             .header("X-Requested-With", "com.JMComic3.app")
             .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
-            .header("Referer", REFERER)
             .build()
         val call = probeClient.newCall(request)
+        activeProbeCalls.add(call)
         try {
             val responseCode = runInterruptible(Dispatchers.IO) {
                 call.execute().use { response -> response.code }
             }
+            if (networkGeneration.value != probeGeneration) return
             when {
                 responseCode in 200..299 -> store.recordLatencySample(
                     host,
@@ -417,6 +436,7 @@ internal class JmImageHostHealthManager(
             call.cancel()
             throw error
         } catch (error: Exception) {
+            if (networkGeneration.value != probeGeneration) return
             when (classifyImageHostFailure(error)) {
                 ImageHostFailureKind.HOST_FAILURE -> store.recordProbeFailure(host)
                 ImageHostFailureKind.RESOURCE_FAILURE -> store.recordHealthy(host)
@@ -424,6 +444,8 @@ internal class JmImageHostHealthManager(
                 ImageHostFailureKind.UNKNOWN,
                 -> Unit
             }
+        } finally {
+            activeProbeCalls.remove(call)
         }
     }
 
@@ -494,7 +516,6 @@ internal class JmImageHostHealthManager(
         private const val MAX_PREFERENCE_LENGTH = 4_096
         private const val NETWORK_CHANGE_DEBOUNCE_MILLIS = 300L
         private const val PERSISTENCE_DEBOUNCE_MILLIS = 500L
-        private const val REFERER = "https://18comic.vip"
     }
 }
 

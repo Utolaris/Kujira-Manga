@@ -9,7 +9,7 @@ import androidx.annotation.RequiresApi
 import com.par9uet.jm.data.models.GlassEffect
 
 /** Adapted material recipe: blur size, modest color lift, fixed translucency and a fine light grain.
- * Design reference: Hyper-PiliPlus GlassMaterialModifier / AdvancedMaterialTuning (GPL-3.0).
+ * Design reference: Hyper-PiliPlus GlassMaterialModifier / GlassRefractionShader / AdvancedMaterialTuning (GPL-3.0).
  * This implementation uses our shared RenderNode source rather than a second capture library.
  */
 internal data class SoftGlassProfile(
@@ -65,40 +65,160 @@ internal fun createGlassRenderEffect(
     val colorEffect = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(colors))
     val blurred = if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, colorEffect, Shader.TileMode.CLAMP) else colorEffect
     return if (Build.VERSION.SDK_INT >= 33 && width > padding * 2 && height > padding * 2) {
-        RenderEffect.createChainEffect(SoftGlassOptics.create(width, height, padding, cornerRadius, density, profile.grain), blurred)
+        RenderEffect.createChainEffect(
+            SoftGlassOptics.create(
+                width = width,
+                height = height,
+                padding = padding,
+                corner = cornerRadius,
+                density = density,
+                grain = profile.grain,
+                dark = dark,
+            ),
+            blurred,
+        )
     } else blurred
 }
 
-/** Stable, surface-local grain avoids shimmer; refraction stays in the padded source region. */
+/**
+ * AGSL 圆形透镜边缘折射 + 左上角方向性高光 + 极轻 RGB 色散 + 稳定表面噪点。
+ * 参考 Hyper-PiliPlus / Deadliner `GlassRefractionShader.kt`（基于圆角矩形 SDF 与圆形透镜曲线）。
+ * 全程约束采样坐标在 padded source 区域内，且噪点绑定到物理像素网格防止滚动闪烁。
+ */
 @RequiresApi(33)
 private object SoftGlassOptics {
-    fun create(width: Float, height: Float, padding: Float, corner: Float, density: Float, grain: Float): RenderEffect {
-        val shader = android.graphics.RuntimeShader("""
-            uniform shader content;
-            uniform float2 extent;
-            uniform float inset;
-            uniform float corner;
-            uniform float pixelScale;
-            uniform float grain;
-            half4 main(float2 p) {
-                float2 center = extent * 0.5;
-                float2 halfSize = max(center - inset, float2(1.0));
-                float r = min(corner, min(halfSize.x, halfSize.y));
-                float2 q = abs(p - center) - halfSize + r;
-                float edgeDistance = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-                float edge = 1.0 - smoothstep(0.0, 5.0 * pixelScale, abs(edgeDistance));
-                float2 direction = (p - center) / max(length(p - center), 1.0);
-                half4 sampleColor = content.eval(p - direction * edge * 1.4 * pixelScale);
-                float noise = fract(sin(dot(floor(p / pixelScale), float2(12.9898, 78.233))) * 43758.5453) - 0.5;
-                float3 rgb = clamp(float3(sampleColor.rgb) + noise * grain * sampleColor.a, 0.0, float(sampleColor.a));
-                return half4(rgb, sampleColor.a);
+    private const val REFRACTION_HEIGHT_DP = 12f
+    private const val REFRACTION_AMOUNT_DP = 4.2f
+    private const val DEPTH_EFFECT = 0.22f
+    private const val CHROMATIC_ABERRATION_DP = 0.55f
+    private const val HIGHLIGHT_WIDTH_DP = 1.6f
+    private const val HIGHLIGHT_ALPHA_LIGHT = 0.34f
+    private const val HIGHLIGHT_ALPHA_DARK = 0.14f
+    private const val HIGHLIGHT_GRAY = 0.96f
+
+    private const val SHADER_SOURCE = """
+        uniform shader content;
+        uniform float2 content_origin;
+        uniform float2 content_size;
+        uniform float corner_radius;
+        uniform float pixel_scale;
+        uniform float refraction_height;
+        uniform float refraction_amount;
+        uniform float depth_effect;
+        uniform float chromatic_aberration;
+        uniform float noise_coefficient;
+        uniform float highlight_width;
+        uniform float highlight_alpha;
+        uniform float highlight_gray;
+
+        float roundedRectSdf(float2 coord, float2 halfSize, float radius) {
+            float2 corner = abs(coord) - (halfSize - float2(radius));
+            float outside = length(max(corner, float2(0.0))) - radius;
+            float inside = min(max(corner.x, corner.y), 0.0);
+            return outside + inside;
+        }
+
+        float2 roundedRectGradient(float2 coord, float2 halfSize, float radius) {
+            float2 corner = abs(coord) - (halfSize - float2(radius));
+            if (corner.x >= 0.0 || corner.y >= 0.0) {
+                return sign(coord) * normalize(max(corner, float2(0.0)) + float2(0.0001));
             }
-        """.trimIndent())
-        shader.setFloatUniform("extent", width, height)
-        shader.setFloatUniform("inset", padding)
-        shader.setFloatUniform("corner", corner)
-        shader.setFloatUniform("pixelScale", density)
-        shader.setFloatUniform("grain", grain)
+            float horizontal = step(corner.y, corner.x);
+            return sign(coord) * float2(horizontal, 1.0 - horizontal);
+        }
+
+        float circularLens(float x) {
+            x = clamp(x, 0.0, 1.0);
+            return 1.0 - sqrt(max(1.0 - x * x, 0.0));
+        }
+
+        float stableNoise(float2 p, float scale) {
+            return fract(sin(dot(floor(p / max(scale, 1.0)), float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        }
+
+        half4 main(float2 position) {
+            float2 halfSize = max(content_size * 0.5, float2(1.0));
+            float2 center = content_origin + halfSize;
+            float2 centered = position - center;
+            float radius = clamp(corner_radius, 0.0, min(halfSize.x, halfSize.y));
+            float signedDistance = roundedRectSdf(centered, halfSize, radius);
+            float innerDepth = max(-signedDistance, 0.0);
+            float lensProgress = 1.0 - innerDepth / max(refraction_height, 0.001);
+            float lens = circularLens(lensProgress);
+
+            float gradientRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+            float2 normal = roundedRectGradient(centered, halfSize, gradientRadius);
+            float2 radial = centered / max(length(centered), 0.001);
+            normal = normalize(normal + radial * depth_effect + float2(0.0001));
+
+            float2 sampleMin = content_origin + float2(0.5);
+            float2 sampleMax = content_origin + content_size - float2(0.5);
+            float2 refractedPosition = clamp(
+                position - normal * refraction_amount * lens,
+                sampleMin,
+                sampleMax
+            );
+            half4 color = content.eval(refractedPosition);
+            if (chromatic_aberration > 0.001) {
+                float2 dispersion = normal * chromatic_aberration * lens;
+                half4 redSample = content.eval(clamp(refractedPosition - dispersion, sampleMin, sampleMax));
+                half4 blueSample = content.eval(clamp(refractedPosition + dispersion, sampleMin, sampleMax));
+                color.r = redSample.r;
+                color.b = blueSample.b;
+            }
+
+            if (highlight_alpha > 0.001) {
+                float edgeWidth = max(0.5, highlight_width);
+                float rim = 1.0 - smoothstep(0.0, edgeWidth, innerDepth);
+                float2 lightDirection = normalize(float2(-0.58, -0.82));
+                float directional = pow(abs(dot(normal, lightDirection)), 4.0);
+                float edgeLight = highlight_alpha * rim * (0.30 + directional * 0.70);
+                color.rgb = mix(color.rgb, half3(highlight_gray * color.a), half(edgeLight));
+            }
+
+            if (noise_coefficient > 0.0) {
+                float n = stableNoise(position, pixel_scale) * noise_coefficient * float(color.a);
+                color.rgb = half3(clamp(float3(color.rgb) + n, 0.0, float(color.a)));
+            }
+            return color;
+        }
+    """
+
+    fun create(
+        width: Float,
+        height: Float,
+        padding: Float,
+        corner: Float,
+        density: Float,
+        grain: Float,
+        dark: Boolean,
+    ): RenderEffect {
+        val innerWidth = (width - padding * 2f).coerceAtLeast(1f)
+        val innerHeight = (height - padding * 2f).coerceAtLeast(1f)
+        // 无圆角的全屏封面背景不做边缘折射高光，只保留色彩/模糊/噪点。
+        val isPanelSurface = corner > 0.5f
+        val shader = android.graphics.RuntimeShader(SHADER_SOURCE)
+        shader.setFloatUniform("content_origin", padding, padding)
+        shader.setFloatUniform("content_size", innerWidth, innerHeight)
+        shader.setFloatUniform("corner_radius", corner)
+        shader.setFloatUniform("pixel_scale", density.coerceAtLeast(1f))
+        shader.setFloatUniform("refraction_height", REFRACTION_HEIGHT_DP * density)
+        shader.setFloatUniform(
+            "refraction_amount",
+            if (isPanelSurface) REFRACTION_AMOUNT_DP * density else 0f,
+        )
+        shader.setFloatUniform("depth_effect", DEPTH_EFFECT)
+        shader.setFloatUniform(
+            "chromatic_aberration",
+            if (isPanelSurface) CHROMATIC_ABERRATION_DP * density else 0f,
+        )
+        shader.setFloatUniform("noise_coefficient", grain)
+        shader.setFloatUniform("highlight_width", HIGHLIGHT_WIDTH_DP * density)
+        shader.setFloatUniform(
+            "highlight_alpha",
+            if (!isPanelSurface) 0f else if (dark) HIGHLIGHT_ALPHA_DARK else HIGHLIGHT_ALPHA_LIGHT,
+        )
+        shader.setFloatUniform("highlight_gray", HIGHLIGHT_GRAY)
         return RenderEffect.createRuntimeShaderEffect(shader, "content")
     }
 }

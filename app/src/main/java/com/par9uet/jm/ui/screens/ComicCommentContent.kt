@@ -43,6 +43,7 @@ import com.par9uet.jm.ui.components.MotionCard as Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,11 +65,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -80,6 +79,8 @@ import androidx.paging.compose.LazyPagingItems
 import com.par9uet.jm.data.models.Comment
 import com.par9uet.jm.session.SessionReadiness
 import com.par9uet.jm.ui.components.Comment
+import com.par9uet.jm.ui.components.CommentBodyText
+import com.par9uet.jm.ui.components.rememberCommentBody
 import com.par9uet.jm.ui.components.rememberCommentCopyAction
 import com.par9uet.jm.ui.components.CommentSkeleton
 import com.par9uet.jm.ui.components.PullRefreshAndLoadMoreGrid
@@ -104,8 +105,9 @@ private fun ReplyComment(
     comment: Comment,
     onReply: () -> Unit,
 ) {
-    val copyComment = rememberCommentCopyAction(comment.content)
-    val annotatedString = buildAnnotatedString {
+    val body = rememberCommentBody(comment.content)
+    val copyComment = rememberCommentCopyAction(body)
+    val prefix = buildAnnotatedString {
         withStyle(
             SpanStyle(
                 fontWeight = FontWeight.Bold,
@@ -115,18 +117,18 @@ private fun ReplyComment(
             append(comment.username)
         }
         append(": ")
-        append(AnnotatedString.fromHtml(htmlString = comment.content).trim())
     }
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = copyComment),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
+        CommentBodyText(
+            body = body,
             modifier = Modifier.weight(1f),
-            text = annotatedString,
-            softWrap = true,
-            fontSize = 12.sp,
+            prefix = prefix,
+            style = LocalTextStyle.current.copy(fontSize = 12.sp),
+            trim = true,
         )
         TextButton(
             modifier = Modifier.height(28.dp),
@@ -149,7 +151,8 @@ private fun CommentWithAction(
     comment: Comment,
     onReply: (Comment) -> Unit,
 ) {
-    val copyComment = rememberCommentCopyAction(comment.content)
+    val body = rememberCommentBody(comment.content)
+    val copyComment = rememberCommentCopyAction(body)
     var repliesExpanded by remember { mutableStateOf(false) }
     val replyCount = comment.replyCommentList.size
     val expandRotation by animateFloatAsState(
@@ -158,7 +161,7 @@ private fun CommentWithAction(
         label = "comment-replies-expand-icon",
     )
 
-    Comment(comment, onClick = copyComment) {
+    Comment(comment, body, onClick = copyComment) {
         Column {
             TextButton(
                 modifier = Modifier.height(30.dp),
@@ -205,7 +208,7 @@ private fun CommentWithAction(
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                             comment.replyCommentList.forEachIndexed { index, reply ->
-                                key(reply.id) {
+                                key(reply.identityKey) {
                                     ReplyComment(reply) { onReply(reply) }
                                     if (index < comment.replyCommentList.lastIndex) {
                                         HorizontalDivider(

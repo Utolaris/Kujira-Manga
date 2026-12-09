@@ -20,11 +20,14 @@ class LocalSettingManagerWriteConfirmTest {
         initial: LocalSetting? = null,
     ) : LocalSettingPersistence {
         var durable: LocalSetting? = initial
+        var failNextLoads = false
         var failNextWrites = false
         var writeCount = 0
 
-        override fun load(): LocalSettingLoadResult =
-            durable?.let { LocalSettingLoadResult.Success(it) } ?: LocalSettingLoadResult.Missing
+        override fun load(): LocalSettingLoadResult {
+            if (failNextLoads) return LocalSettingLoadResult.TemporaryUnavailable
+            return durable?.let { LocalSettingLoadResult.Success(it) } ?: LocalSettingLoadResult.Missing
+        }
 
         override fun persist(localSetting: LocalSetting): StorageWriteResult {
             if (failNextWrites) return StorageWriteResult.TemporaryUnavailable
@@ -177,5 +180,51 @@ class LocalSettingManagerWriteConfirmTest {
 
         assertEquals(listOf(LauncherDisguise.Gallery.id, LauncherDisguise.Default.id), applier.applied)
         assertEquals(LauncherDisguise.Default.id, m.launcherDisguiseId.value)
+    }
+
+    @Test
+    fun `markAutoSignInDate never overwrites app lock when initial encrypted load was blocked`() {
+        val persistence = ControllablePersistence(
+            LocalSetting(
+                appLockEnabled = true,
+                appLockPassword = "2468",
+                theme = "dark",
+            ),
+        )
+        persistence.failNextLoads = true
+        val m = manager(persistence)
+        assertTrue(m.securityLoadBlocked.value)
+
+        // While load is still unavailable, markAutoSignInDate must fail closed without writing defaults.
+        assertFalse(m.markAutoSignInDate(42, "2026-12-01"))
+        assertEquals(0, persistence.writeCount)
+        assertTrue(persistence.durable!!.appLockEnabled)
+        assertEquals("2468", persistence.durable!!.appLockPassword)
+
+        // Once storage recovers, markAutoSignInDate reloads the real settings first, then merges.
+        persistence.failNextLoads = false
+        assertTrue(m.markAutoSignInDate(42, "2026-12-01"))
+        assertFalse(m.securityLoadBlocked.value)
+        assertTrue(persistence.durable!!.appLockEnabled)
+        assertEquals("2468", persistence.durable!!.appLockPassword)
+        assertEquals("dark", persistence.durable!!.theme)
+        assertEquals("2026-12-01", persistence.durable!!.lastAutoSignInDateByAccount?.get(42))
+    }
+
+    @Test
+    fun `BackupManager excludes runtime lastAutoSignInDateByAccount from exported settings`() {
+        val backupManager = com.par9uet.jm.backup.BackupManager()
+        val json = backupManager.createBackup(
+            localSetting = LocalSetting(
+                theme = "dark",
+                lastAutoSignInDateByAccount = mapOf(42 to "2026-12-01"),
+            ),
+            options = com.par9uet.jm.backup.BackupContentOptions(includeLocalSetting = true),
+        )
+        assertFalse(json.contains("2026-12-01"))
+        val parsed = backupManager.parseBackup(json).getOrThrow()
+        val extracted = backupManager.extractLocalSetting(parsed)
+            as com.par9uet.jm.backup.BackupSectionResult.Success
+        assertTrue(extracted.value.lastAutoSignInDateByAccount.orEmpty().isEmpty())
     }
 }

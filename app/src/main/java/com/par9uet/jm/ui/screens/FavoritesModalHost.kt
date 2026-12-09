@@ -55,10 +55,6 @@ import com.par9uet.jm.ui.glass.GlassConfirmDialog
 import com.par9uet.jm.ui.glass.GlassModal
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 
-/** 移动收藏夹列表：固定行高，最多可见 5 行，其余靠滑动。 */
-private val MoveFolderRowHeight = 52.dp
-private const val MoveFolderVisibleRows = 5
-
 /** 管理收藏夹列表：限制可见高度，夹多时滚动，避免居中弹窗被撑满全屏。 */
 private val ManageFolderVisibleHeight = 360.dp
 
@@ -477,13 +473,13 @@ private fun MoveFolderDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(max = MoveFolderRowHeight * MoveFolderVisibleRows),
+                        .heightIn(max = FavoriteFolderRowHeight * FavoriteFolderVisibleRows),
                 ) {
                     items(availableFolders.entries.toList(), key = { it.key }) { (folderId, folderName) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(MoveFolderRowHeight)
+                                .height(FavoriteFolderRowHeight)
                                 .clickable { selectedFolderId = folderId },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

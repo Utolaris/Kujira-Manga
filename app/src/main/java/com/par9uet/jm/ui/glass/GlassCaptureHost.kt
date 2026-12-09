@@ -56,6 +56,7 @@ import kotlin.math.roundToInt
 fun GlassCaptureHost(
     modifier: Modifier = Modifier,
     backdropMode: GlassBackdropMode = GlassBackdropMode.Blur,
+    bottomEdgeMaskHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
     sourceContent: @Composable () -> Unit,
     overlayContent: @Composable () -> Unit,
 ) {
@@ -77,12 +78,16 @@ fun GlassCaptureHost(
     val coverPageKey = LocalCoverPageKey.current ?: (LocalLifecycleOwner.current as? NavBackStackEntry)?.id
     val glassAppearance = LocalGlassAppearance.current
     val context = LocalContext.current
+    val bottomEdgeMaskHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+        bottomEdgeMaskHeight.toPx().coerceAtLeast(0f)
+    }
 
     AndroidView(
         modifier = modifier,
         factory = {
             GlassCaptureHostView(context).apply {
                 setBackdropMode(backdropMode)
+                setBottomEdgeMaskHeightPx(bottomEdgeMaskHeightPx)
                 setContents(
                     sourceContent = { sourceContentState.value() },
                     overlayContent = { overlayContentState.value() },
@@ -108,6 +113,7 @@ fun GlassCaptureHost(
         },
         update = { host ->
             host.setBackdropMode(backdropMode)
+            host.setBottomEdgeMaskHeightPx(bottomEdgeMaskHeightPx)
             host.updateTheme(
                 colorScheme = colorScheme,
                 typography = typography,
@@ -173,6 +179,17 @@ internal class GlassCaptureHostView(context: Context) :
     private var surfaceSyncPosted = false
     private var isCapturingSource = false
     private var backdropMode = GlassBackdropMode.Blur
+    private var bottomEdgeMaskHeightPx = 0f
+    private val bottomEdgeMaskPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private var bottomEdgeMaskShaderDirty = true
+    private var dirtyWhileFrozen = false
+    private val freezeRegistry = GlassBackdropFreezeLeaseRegistry { frozen ->
+        if (!frozen && dirtyWhileFrozen) {
+            dirtyWhileFrozen = false
+            sourceCapture.markDirty()
+            invalidate()
+        }
+    }
     private val sourceCapture = GlassCaptureSource(
         sourceView = sourceComposeView,
         onCaptureStart = { isCapturingSource = true },
@@ -211,7 +228,11 @@ internal class GlassCaptureHostView(context: Context) :
         // make the host redraw forever and Compose instrumentation never reaches idle.
         sourceComposeView.onSourceInvalidated = {
             if (!isCapturingSource) {
-                sourceCapture.markDirty()
+                if (freezeRegistry.isFrozen && sourceCapture.sharedHasDisplayList()) {
+                    dirtyWhileFrozen = true
+                } else {
+                    sourceCapture.markDirty()
+                }
             }
         }
 
@@ -238,7 +259,10 @@ internal class GlassCaptureHostView(context: Context) :
             val theme = themeState.value
             val content = overlayContentState.value
             if (theme != null && content != null) {
-                CompositionLocalProvider(LocalGlassSurfaceRegistry provides this@GlassCaptureHostView) {
+                CompositionLocalProvider(
+                    LocalGlassSurfaceRegistry provides this@GlassCaptureHostView,
+                    LocalGlassBackdropFreeze provides freezeRegistry,
+                ) {
                     ThemedContent(theme) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             content()
@@ -264,6 +288,15 @@ internal class GlassCaptureHostView(context: Context) :
         backdropMode = mode
         backdropViews.values.forEach { it.setBackdropMode(mode) }
         sourceCapture.markDirty()
+        invalidate()
+    }
+
+    /** 底栏后方渐隐遮罩：独立画在源内容与玻璃层之间，不进入模糊采样源且不拦截触摸。 */
+    fun setBottomEdgeMaskHeightPx(heightPx: Float) {
+        val clamped = heightPx.coerceAtLeast(0f)
+        if (bottomEdgeMaskHeightPx == clamped) return
+        bottomEdgeMaskHeightPx = clamped
+        bottomEdgeMaskShaderDirty = true
         invalidate()
     }
 
@@ -307,6 +340,7 @@ internal class GlassCaptureHostView(context: Context) :
         isDarkTheme = colorScheme.background.luminance() < 0.5f
         setBackgroundColor(colorScheme.background.toArgb())
         if (themeChanged) {
+            bottomEdgeMaskShaderDirty = true
             sourceCapture.markDirty()
             backdropViews.forEach { (surfaceId, view) ->
                 val style = registeredSurfaces[surfaceId]?.style ?: GlassSurfaceStyle.Default
@@ -394,6 +428,7 @@ internal class GlassCaptureHostView(context: Context) :
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
+        bottomEdgeMaskShaderDirty = true
         sourceCapture.markDirty()
         backdropViews.values.forEach { it.markSurfacePositionChanged() }
         scheduleSurfaceSync()
@@ -406,9 +441,10 @@ internal class GlassCaptureHostView(context: Context) :
         var sourceDrawn = false
         if (
             backdropMode == GlassBackdropMode.Blur &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && registeredSurfaces.isNotEmpty()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && registeredSurfaces.isNotEmpty() &&
+            !(freezeRegistry.isFrozen && sourceCapture.sharedHasDisplayList())
         ) {
-            // Idle hosts (no glass surfaces) must not re-record the full-screen source.
+            // Idle hosts (no glass surfaces) and frozen hosts reuse the last valid backdrop.
             val generationBefore = sourceCapture.generation
             sourceDrawn = sourceCapture.draw(canvas) { recordingCanvas ->
                 drawChild(recordingCanvas, sourceComposeView, time)
@@ -424,12 +460,33 @@ internal class GlassCaptureHostView(context: Context) :
             }
         }
         if (!sourceDrawn) drawChild(canvas, sourceComposeView, time)
+        drawBottomEdgeMask(canvas)
         backdropViews.values.forEach { view ->
             if (view.visibility != View.GONE) {
                 drawChild(canvas, view, time)
             }
         }
         drawChild(canvas, overlayComposeView, time)
+    }
+
+    private fun drawBottomEdgeMask(canvas: Canvas) {
+        val maskHeight = bottomEdgeMaskHeightPx
+        if (maskHeight <= 0f || width <= 0 || height <= 0) return
+        val top = (height - maskHeight).coerceAtLeast(0f)
+        if (bottomEdgeMaskShaderDirty) {
+            val base = currentColorScheme?.background ?: return
+            val transparent = base.copy(alpha = 0f).toArgb()
+            val mid = base.copy(alpha = 0.56f).toArgb()
+            val solid = base.copy(alpha = 0.90f).toArgb()
+            bottomEdgeMaskPaint.shader = android.graphics.LinearGradient(
+                0f, top, 0f, height.toFloat(),
+                intArrayOf(transparent, mid, solid),
+                floatArrayOf(0f, 0.58f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            bottomEdgeMaskShaderDirty = false
+        }
+        canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), bottomEdgeMaskPaint)
     }
 
     private fun scheduleSurfaceSync() {
@@ -507,7 +564,6 @@ internal class GlassCaptureHostView(context: Context) :
             tint = 0,
             topStroke = 0,
             bottomStroke = 0,
-            shadow = 0,
         )
         return GlassSurfaceColors(
             tint = colorScheme.surfaceContainer.copy(alpha = if (material.effect == com.par9uet.jm.data.models.GlassEffect.Soft)
@@ -516,7 +572,6 @@ internal class GlassCaptureHostView(context: Context) :
                 if (isDarkTheme) 0x28FFFFFF else 0x70FFFFFF
             } else if (isDarkTheme) 0x06FFFFFF else 0x11000000,
             bottomStroke = if (isDarkTheme) 0x11FFFFFF else 0x20000000,
-            shadow = if (isDarkTheme) 0x04FFFFFF else 0x20000000,
         )
     }
 

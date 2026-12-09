@@ -17,9 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalView
+import com.par9uet.jm.core.performMenuOpenHaptic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,7 +40,7 @@ fun NotificationScreen(viewModel: NotificationViewModel = koinActivityViewModel(
     val state by viewModel.state.collectAsState()
     val nav = LocalMainNavController.current
     val uri = LocalUriHandler.current
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val menu = rememberGlassAnchoredMenuState()
     val scroll = key(state.filter) { rememberLazyListState() }
     LifecycleStartEffect(Unit) {
@@ -60,7 +60,7 @@ fun NotificationScreen(viewModel: NotificationViewModel = koinActivityViewModel(
         titleContent = {
             Text(state.filter.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.glassMenuAnchor(menu).clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    view.performMenuOpenHaptic()
                     menu.open()
                 })
         },

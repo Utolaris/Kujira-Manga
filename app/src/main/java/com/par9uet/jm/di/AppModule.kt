@@ -89,28 +89,6 @@ val LOCAL_SETTING_MANAGER_ALIASES = arrayOf(
     ConnectionModeEditor::class,
 )
 
-/**
- * Inventory of every app-owned OkHttpClient construction. New clients MUST be added here
- * (and must set [DohManager] as DNS) — previous audits each found one previously-unlisted
- * bypass that still used system DNS. The OkHttpClient inventory test asserts every
- * construction site appears in this table.
- *
- * | Site (file) | DNS | Cookies | Notes |
- * |---|---|---|---|
- * | retrofit/Retrofit.kt | injected DohManager + shared pool + http cache | NO_COOKIES | promote/settings API |
- * | network/OkHttpShared.kt createSharedCookielessDohClient | DohManager + shared pool + http cache | NO_COOKIES | 元数据/探针基座工厂 |
- * | data/comic/EmbeddedComicDataSource.kt | dohManager + shared pool | default | image fallback |
- * | reader/ReaderImagePipeline.kt | dohManager + shared pool | default | reader pages |
- * | coil/Config.kt | dohManager + shared pool + http cache | default | cover loader；专用 Dispatcher（全局 12 / 每 host 4） |
- * | update/AppUpdateDownloadManager.kt | dohManager + shared pool | default | APK download；callTimeout 600s + Range 续传 |
- * | di/AppModule.kt GithubReleaseSource | DohManager | default | release metadata |
- * | di/AppModule.kt JmImageHostHealthManager baseHttpClient | DohManager | NO_COOKIES | CDN HEAD probe |
- * | network/EmbeddedClientManager.kt domainProbeClient | baseHttpClient (DoH) | NO_COOKIES | 域名重赛探针；由注入的共享基座 `newBuilder()` 派生，不新造客户端 |
- * | network/DohManager.kt DohResolver bootstrap | bootstrapDns | default | **intentional system-DNS exception** for resolving the DoH server itself | * | update/GithubReleaseSource.kt default parameter | bare (tests only) | default | production always injects the AppModule client |
- * | image/JmImageHostHealthManager.kt default parameter | bare (tests only) | default | production always injects the AppModule client |
- *
- * System DNS is therefore only used by the DoH bootstrap path listed above.
- */
 val appModule = module {
     single { ClipboardDetectionSession() }
     single { DohManager(get(), get()) }
@@ -151,6 +129,8 @@ val appModule = module {
             // Probes must share the app-wide DoH resolver; a bare OkHttpClient would
             // leak CDN hostnames through system DNS on every init/network change.
             baseHttpClient = get(),
+            // 由 NetworkConnectivityWatcher 统一在防抖清理连接池和 DoH 后触发切网刷新。
+            observeSystemNetwork = false,
         )
     }
     single { CoverImageHostResolver(get<JmImageHostHealthManager>()) }

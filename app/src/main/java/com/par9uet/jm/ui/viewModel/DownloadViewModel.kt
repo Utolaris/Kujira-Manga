@@ -107,6 +107,22 @@ class DownloadViewModel(
         downloadManager.resumeDownloads(ids)
     }
 
+    fun pauseItems(ids: Collection<Int>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            downloadManager.pauseDownloads(ids)
+        }
+    }
+
+    fun resumeItems(ids: Collection<Int>) {
+        if (ids.isEmpty()) return
+        downloadManager.resumeDownloads(ids.toList())
+    }
+
+    fun retryGroup(groupId: Int) {
+        downloadManager.retryGroup(groupId)
+    }
+
     fun redownloadSelected() {
         val ids = _editState.value.selectedIds.toList()
         if (ids.isEmpty()) return

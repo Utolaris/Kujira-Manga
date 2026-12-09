@@ -44,7 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.par9uet.jm.core.performTickHaptic
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -117,8 +119,9 @@ internal fun FavoritesFilterContent(
 ) {
     val pagerState = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     var filterQuery by remember { mutableStateOf("") }
-    LaunchedEffect(pagerState.currentPage) { filterQuery = "" }
+    LaunchedEffect(pagerState.settledPage) { filterQuery = "" }
 
     GlassCaptureHost(
         modifier = modifier.fillMaxSize(),
@@ -148,7 +151,10 @@ internal fun FavoritesFilterContent(
                     TagFilterLogic.entries.forEach { logic ->
                         FilterChip(
                             selected = tagLogic == logic,
-                            onClick = { onTagLogicChange(logic) },
+                            onClick = {
+                                view.performTickHaptic()
+                                onTagLogicChange(logic)
+                            },
                             label = {
                                 Text(logic.label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                             },
@@ -164,7 +170,7 @@ internal fun FavoritesFilterContent(
                             onValueChange = { filterQuery = it },
                             singleLine = true,
                             placeholder = {
-                                Text(if (pagerState.currentPage == 0) "搜索标签" else "搜索作者")
+                                Text(if (pagerState.targetPage == 0) "搜索标签" else "搜索作者")
                             },
                             colors = searchFieldColors(),
                         )
@@ -189,14 +195,14 @@ internal fun FavoritesFilterContent(
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 PrimaryTabRow(
-                    selectedTabIndex = pagerState.currentPage,
+                    selectedTabIndex = pagerState.targetPage,
                     containerColor = Color.Transparent,
                     modifier = Modifier.padding(top = 8.dp),
                 ) {
                     listOf("标签 (${tagCountMap.size})", "作者 (${authorCountMap.size})").forEachIndexed { index, title ->
                         Tab(
-                            selected = pagerState.currentPage == index,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                            selected = pagerState.targetPage == index,
+                            onClick = { scope.launch { pagerState.scrollToPage(index) } },
                             text = { Text(title) },
                         )
                     }
@@ -208,7 +214,7 @@ internal fun FavoritesFilterContent(
                 ) { page ->
                     val authors = page == 1
                     val counts = if (authors) authorCountMap else tagCountMap
-                    val query = if (page == pagerState.currentPage) filterQuery.trim() else ""
+                    val query = if (page == pagerState.targetPage) filterQuery.trim() else ""
                     val visibleTerms = remember(counts, query) {
                         if (query.isBlank()) counts else counts.filterKeys { it.contains(query, ignoreCase = true) }
                     }
@@ -232,7 +238,10 @@ internal fun FavoritesFilterContent(
                                     val selected = term in if (authors) selectedAuthors else selectedTags
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { if (authors) onAuthorToggle(term) else onTagToggle(term) },
+                                        onClick = {
+                                            view.performTickHaptic()
+                                            if (authors) onAuthorToggle(term) else onTagToggle(term)
+                                        },
                                         label = { Text("$term  $count", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                         leadingIcon = if (selected) {
                                             { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }

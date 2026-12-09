@@ -79,8 +79,8 @@ class AndroidInstallTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "scripts").mkdir()
-        for name in ("android", "install-debug.sh"):
-            shutil.copy2(PROJECT / "scripts" / name, self.root / "scripts" / name)
+        shutil.copy2(PROJECT / "scripts/android", self.root / "scripts/android")
+        shutil.copy2(PROJECT / "install-debug.sh", self.root / "install-debug.sh")
         # JDK selection is unrelated to this test; the real build still uses jdk-guard.sh.
         (self.root / "scripts/jdk-guard.sh").write_text("require_gradle_jdk() { return 0; }\n")
         sdk = self.root / "sdk"
@@ -98,7 +98,8 @@ class AndroidInstallTest(unittest.TestCase):
         return path.read_text().splitlines() if path.exists() else []
 
     def run_cli(self, *args, wrapper=False, **environment):
-        command = ["bash", str(self.root / "scripts" / ("install-debug.sh" if wrapper else "android")), *args]
+        target = self.root / ("install-debug.sh" if wrapper else "scripts/android")
+        command = ["bash", str(target), *args]
         proc = subprocess.Popen(command, env=dict(self.env, **environment), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         output = []
         try:
@@ -145,7 +146,7 @@ class AndroidInstallTest(unittest.TestCase):
 
     def test_terminal_keeps_progress_while_installations_run_concurrently(self):
         master, slave = pty.openpty()
-        proc = subprocess.Popen(["bash", str(self.root / "scripts/install-debug.sh")],
+        proc = subprocess.Popen(["bash", str(self.root / "install-debug.sh")],
                                 env=self.env, stdin=subprocess.DEVNULL, stdout=slave, stderr=slave)
         os.close(slave)
         output = bytearray()

@@ -432,7 +432,13 @@ class UserManager(
     }
 
     /** Runs automatic sign-in with the same generation guard as saved-login verification. */
-    suspend fun autoSignInIfNeeded(enabled: Boolean, toastManager: ToastManager) = runInBackground {
+    suspend fun autoSignInIfNeeded(
+        enabled: Boolean,
+        toastManager: ToastManager,
+        alreadySignedToday: (accountId: Int, todayKey: String) -> Boolean = { _, _ -> false },
+        onSignedToday: (accountId: Int, todayKey: String) -> Unit = { _, _ -> },
+        todayDate: () -> java.time.LocalDate = { java.time.LocalDate.now() },
+    ) = runInBackground {
         if (!enabled) return@runInBackground
         val snapshot = loginMutex.withLock {
             if (_userState.value.isLoading) return@withLock null
@@ -442,19 +448,33 @@ class UserManager(
         } ?: return@runInBackground
         if (!isCurrentSession(snapshot)) return@runInBackground
 
+        val today = todayDate()
+        val todayKey = today.toString()
+        if (alreadySignedToday(snapshot.user.id, todayKey)) return@runInBackground
+
         val signData = when (val result = userRepository.getSignData(snapshot.user.id)) {
             is NetWorkResult.Error -> return@runInBackground
             is NetWorkResult.Success -> result.data
         }
         coroutineContext.ensureActive()
         if (!isCurrentSession(snapshot)) return@runInBackground
-        val today = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)
-        if (signData.dateMap[today]?.isSign == true) return@runInBackground
+        if (signData.dateMap[today.dayOfMonth]?.isSign == true) {
+            onSignedToday(snapshot.user.id, todayKey)
+            return@runInBackground
+        }
 
         when (val result = userRepository.signIn(snapshot.user.id, signData.dailyId)) {
             is NetWorkResult.Success -> {
                 coroutineContext.ensureActive()
-                if (isCurrentSession(snapshot)) toastManager.showAsync(result.data.message)
+                if (!isCurrentSession(snapshot)) return@runInBackground
+                if (result.data.isSuccess) {
+                    onSignedToday(snapshot.user.id, todayKey)
+                    toastManager.showAsync(result.data.message)
+                } else if (isConfirmedAlreadySignedInMessage(result.data.message)) {
+                    onSignedToday(snapshot.user.id, todayKey)
+                } else {
+                    log("自动签到", "签到未确认，不写入当天完成记录：" + result.data.message)
+                }
             }
 
             is NetWorkResult.Error -> log("自动签到", "签到失败：" + result.message)
@@ -647,6 +667,13 @@ internal fun recoveryFailureCooldownMillis(streak: Int): Long {
     val backoff = SESSION_RECOVERY_FAILURE_COOLDOWN_MS shl shift
     return if (backoff <= 0) SESSION_RECOVERY_FAILURE_COOLDOWN_MAX_MS
     else backoff.coerceAtMost(SESSION_RECOVERY_FAILURE_COOLDOWN_MAX_MS)
+}
+
+private fun isConfirmedAlreadySignedInMessage(message: String): Boolean {
+    return message.contains("已签到") ||
+        message.contains("已簽到") ||
+        message.contains("已经签到") ||
+        message.contains("已經簽到")
 }
 
 data class UserSessionSnapshot(

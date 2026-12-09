@@ -167,6 +167,8 @@ class BackupManager {
             val sanitized = localSetting.copy(
                 appLockPassword = "",
                 appLockPattern = "",
+                // 运行时按账号去重记录，不属于用户可迁移设置，避免明文备份泄露账号 ID 与活动日期。
+                lastAutoSignInDateByAccount = emptyMap(),
             )
             data.add("localSetting", gson.toJsonTree(sanitized))
         }
@@ -268,7 +270,6 @@ class BackupManager {
     }
 
     fun needsPassword(backup: BackupFile): Boolean {
-        // Unencrypted backups never need credentials.
         if (!isEncrypted(backup)) {
             return backup.meta.protectionType == BACKUP_PROTECTION_PASSWORD ||
                 backup.meta.protectionType == BACKUP_PROTECTION_BOTH

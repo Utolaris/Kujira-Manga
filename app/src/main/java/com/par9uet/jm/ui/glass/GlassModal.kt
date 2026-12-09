@@ -55,6 +55,21 @@ object GlassModalDefaults {
 
     /** 平板上弹窗相对窗口宽度的比例。 */
     const val TabletWidthFraction: Float = 0.75f
+
+    /** 平板窄分屏下弹窗保底宽度（不超过实际可用安全宽）。 */
+    val TabletMinSurfaceWidth: Dp = 360.dp
+
+    /** 平板超宽横屏下弹窗封顶宽度，避免确认框拉成过宽横条。 */
+    val TabletMaxSurfaceWidth: Dp = 640.dp
+}
+
+/** 计算平板弹窗的有界自适应宽度：宽屏封顶 640dp，窄分屏保底 360dp 且不超出安全宽度。 */
+internal fun resolveTabletModalWidth(viewportWidth: Dp): Dp? {
+    if (viewportWidth <= 0.dp) return null
+    val safeAvailable = (viewportWidth - 32.dp).coerceAtLeast(0.dp)
+    val preferred = (viewportWidth * GlassModalDefaults.TabletWidthFraction)
+        .coerceIn(GlassModalDefaults.TabletMinSurfaceWidth, GlassModalDefaults.TabletMaxSurfaceWidth)
+    return minOf(preferred, safeAvailable)
 }
 
 /** 每次组合都按当前窗口计算，旋转与分屏不保留之前的宽度。 */
@@ -63,7 +78,7 @@ internal fun tabletModalWidth(): Dp? {
     if (!LocalTabletLayoutEnabled.current) return null
     val widthPx = LocalWindowInfo.current.containerSize.width
     if (widthPx <= 0) return null
-    return with(LocalDensity.current) { widthPx.toDp() } * GlassModalDefaults.TabletWidthFraction
+    return resolveTabletModalWidth(with(LocalDensity.current) { widthPx.toDp() })
 }
 
 /**
@@ -91,6 +106,7 @@ fun GlassModal(
     surfaceId: String = "glass-modal",
     dismissOnOutsideClick: Boolean = true,
     dismissOnBack: Boolean = true,
+    reserveTopBarClearance: Boolean = true,
     alignment: Alignment = Alignment.Center,
     style: GlassSurfaceStyle = GlassSurfaceStyle(cornerRadius = 24.dp),
     surface: @Composable () -> Unit,
@@ -110,13 +126,15 @@ fun GlassModal(
         label = "glass-modal-surface-scale",
     ) { if (it) 1f else 0.96f }
     val active = transition.currentState || transition.isRunning
+    // 弹窗完全展开后冻结底层玻璃重录，保留当前模糊画面并避免后台刷新触发冗余 GPU 模糊。
+    GlassBackdropFreezeEffect(active = visible && transition.currentState && !transition.isRunning)
     val scrimInteraction = remember { MutableInteractionSource() }
     val surfaceInteraction = remember { MutableInteractionSource() }
     val tabletWidth = tabletModalWidth()
     val density = LocalDensity.current
     val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
     val topClearance = with(density) { safeInsets.getTop(this).toDp() } +
-        AppGlassTopBarDefaults.ContentHeight + 16.dp
+        (if (reserveTopBarClearance) AppGlassTopBarDefaults.ContentHeight else 0.dp) + 16.dp
     val bottomClearance = with(density) { safeInsets.getBottom(this).toDp() } + 16.dp
     val leftClearance = with(density) { safeInsets.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() } + 16.dp
     val rightClearance = with(density) { safeInsets.getRight(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp() } + 16.dp

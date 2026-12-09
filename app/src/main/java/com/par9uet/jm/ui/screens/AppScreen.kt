@@ -39,12 +39,33 @@ fun AppScreen(
     val mainNavController = externalNavController ?: rememberNavController()
     val context = LocalContext.current
     val coverOrigins = remember { CoverOrigins() }
-    // 处理从通知点击进入时的目标路由（例如更新下载完成通知）
+    val handleNotificationIntent: (android.content.Intent?) -> Unit = { intent ->
+        val route = intent?.getStringExtra(EXTRA_NAVIGATE_ROUTE)?.takeIf { it.isNotBlank() }
+        if (route != null) {
+            intent.removeExtra(EXTRA_NAVIGATE_ROUTE)
+            if (mainNavController.currentDestination?.route != route) {
+                runCatching {
+                    mainNavController.navigate(route) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
+    // 处理冷启动从通知点击进入时的目标路由（例如下载进度通知 -> 下载中心、更新下载完成通知 -> 检查更新）
     LaunchedEffect(Unit) {
-        val activity = context.findActivity()
-        activity?.intent?.getStringExtra(EXTRA_NAVIGATE_ROUTE)?.let { route ->
-            activity.intent.removeExtra(EXTRA_NAVIGATE_ROUTE)
-            runCatching { mainNavController.navigate(route) }
+        handleNotificationIntent(context.findActivity()?.intent)
+    }
+    // 处理应用已在前后台运行（热启动）时点击通知栏触发的 onNewIntent
+    androidx.compose.runtime.DisposableEffect(context, mainNavController) {
+        val componentActivity = context.findActivity() as? androidx.activity.ComponentActivity
+        val listener = androidx.core.util.Consumer<android.content.Intent> { newIntent ->
+            componentActivity?.intent = newIntent
+            handleNotificationIntent(newIntent)
+        }
+        componentActivity?.addOnNewIntentListener(listener)
+        onDispose {
+            componentActivity?.removeOnNewIntentListener(listener)
         }
     }
     CompositionLocalProvider(
@@ -66,12 +87,6 @@ fun AppScreen(
                     else NavigationMotion.hierarchicalPopEnter()
                 },
                 popExitTransition = { NavigationMotion.hierarchicalPopExit() },
-                predictivePopEnterTransition = { swipeEdge ->
-                    NavigationMotion.predictivePopEnter(swipeEdge)
-                },
-                predictivePopExitTransition = { swipeEdge ->
-                    NavigationMotion.predictivePopExit(swipeEdge)
-                },
             ) {
                 composable(
                     route = "tab/{tabName}?",
@@ -140,15 +155,43 @@ fun AppScreen(
                     route = "comicRelate",
                 ) { ComicRelateListScreen() }
                 composable(
-                    route = "comicRead/{id}?historyId={historyId}",
+                    route = "comicRead/{id}?historyId={historyId}&transition={transition}",
+                    enterTransition = {
+                        val transition = targetState.arguments?.getString("transition")
+                        when {
+                            NavigationMotion.isVerticalFromBottomTransition(transition) -> NavigationMotion.verticalChapterEnter()
+                            NavigationMotion.isVerticalFromTopTransition(transition) -> NavigationMotion.verticalChapterFromTopEnter()
+                            else -> NavigationMotion.hierarchicalEnter()
+                        }
+                    },
+                    exitTransition = {
+                        val transition = targetState.arguments?.getString("transition")
+                        when {
+                            NavigationMotion.isVerticalFromBottomTransition(transition) -> NavigationMotion.verticalChapterExit()
+                            NavigationMotion.isVerticalFromTopTransition(transition) -> NavigationMotion.verticalChapterFromTopExit()
+                            else -> NavigationMotion.hierarchicalExit()
+                        }
+                    },
+                    popExitTransition = { NavigationMotion.hierarchicalPopExit() },
                     arguments = listOf(
                         navArgument(name = "id") { type = NavType.IntType; defaultValue = -1 },
                         navArgument(name = "historyId") { type = NavType.IntType; defaultValue = -1 },
+                        navArgument(name = "transition") {
+                            type = NavType.StringType
+                            defaultValue = NavigationMotion.HorizontalTransitionArg
+                        },
                     ),
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getInt("id") ?: -1
                     val historyId = backStackEntry.arguments?.getInt("historyId") ?: -1
-                    ComicReadScreen(comicId = id, historyId = historyId)
+                    val enterVertically = NavigationMotion.isVerticalTransition(
+                        backStackEntry.arguments?.getString("transition")
+                    )
+                    ComicReadScreen(
+                        comicId = id,
+                        historyId = historyId,
+                        enterVertically = enterVertically,
+                    )
                 }
                 composable(
                     route = "comicSearch?searchContent={searchContent}&excludedTags={excludedTags}",
@@ -212,13 +255,41 @@ fun AppScreen(
                     }
                 }
                 composable(
-                    route = "localComicRead/{id}",
+                    route = "localComicRead/{id}?transition={transition}",
+                    enterTransition = {
+                        val transition = targetState.arguments?.getString("transition")
+                        when {
+                            NavigationMotion.isVerticalFromBottomTransition(transition) -> NavigationMotion.verticalChapterEnter()
+                            NavigationMotion.isVerticalFromTopTransition(transition) -> NavigationMotion.verticalChapterFromTopEnter()
+                            else -> NavigationMotion.hierarchicalEnter()
+                        }
+                    },
+                    exitTransition = {
+                        val transition = targetState.arguments?.getString("transition")
+                        when {
+                            NavigationMotion.isVerticalFromBottomTransition(transition) -> NavigationMotion.verticalChapterExit()
+                            NavigationMotion.isVerticalFromTopTransition(transition) -> NavigationMotion.verticalChapterFromTopExit()
+                            else -> NavigationMotion.hierarchicalExit()
+                        }
+                    },
+                    popExitTransition = { NavigationMotion.hierarchicalPopExit() },
                     arguments = listOf(
-                        navArgument(name = "id") { type = NavType.IntType; defaultValue = -1 }
+                        navArgument(name = "id") { type = NavType.IntType; defaultValue = -1 },
+                        navArgument(name = "transition") {
+                            type = NavType.StringType
+                            defaultValue = NavigationMotion.HorizontalTransitionArg
+                        },
                     ),
                 ) { backStackEntry ->
                     val id = backStackEntry.arguments?.getInt("id") ?: -1
-                    ComicReadScreen(comicId = id, localOnly = true)
+                    val enterVertically = NavigationMotion.isVerticalTransition(
+                        backStackEntry.arguments?.getString("transition")
+                    )
+                    ComicReadScreen(
+                        comicId = id,
+                        localOnly = true,
+                        enterVertically = enterVertically,
+                    )
                 }
             }
         }

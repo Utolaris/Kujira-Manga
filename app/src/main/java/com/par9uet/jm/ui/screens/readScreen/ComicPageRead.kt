@@ -34,10 +34,18 @@ fun ComicPageRead(
     zoomState: ReaderZoomState,
     comicReadViewModel: ComicReadViewModel = koinViewModel(),
     tapOnly: Boolean = false,
+    hasPreviousChapter: Boolean = false,
+    previousChapterTitle: String? = null,
+    onEnterPreviousChapter: (() -> Unit)? = null,
+    hasNextChapter: Boolean = false,
+    nextChapterTitle: String? = null,
+    onEnterNextChapter: (() -> Unit)? = null,
     onUpdateSliderValue: (value: Float) -> Unit
 ) {
     var currentIndexState by comicReadViewModel.currentIndexState
     val comicPicState by comicReadViewModel.comicPicState.collectAsState()
+    val networkGeneration by comicReadViewModel.networkGeneration.collectAsState()
+    val batchRetryGeneration by comicReadViewModel.manualRetryGeneration.collectAsState()
     val list = comicPicState.data ?: listOf()
     val context = LocalContext.current
     var isProgrammaticScroll by remember { mutableStateOf(false) }
@@ -72,7 +80,7 @@ fun ComicPageRead(
         val target = targetIndex.coerceIn(0, list.lastIndex)
         if (target == pagerState.currentPage) return@LaunchedEffect
         isProgrammaticScroll = true
-        pagerState.animateScrollToPage(target)
+        pagerState.scrollToPage(target)
         isProgrammaticScroll = false
     }
 
@@ -122,18 +130,34 @@ fun ComicPageRead(
             onZoomedCenterTap = comicReadViewModel::triggerToolBar
         )
 
-    HorizontalPager(
-        modifier = readerModifier,
-        state = pagerState,
-        userScrollEnabled = !tapOnly && !zoomState.isZoomed
-    ) { page ->
-        val item = list.getOrNull(page) ?: return@HorizontalPager
-        ComicPicImage(
-            comicPicImageState = item,
-            modifier = Modifier
-                .fillMaxSize(),
-            contentScale = ContentScale.Fit,
-            loadPage = comicReadViewModel::loadPageImage,
-        )
+    val onFirstPage = list.isNotEmpty() && pagerState.currentPage == 0
+    val onLastPage = list.isNotEmpty() && pagerState.currentPage == list.lastIndex
+    ReaderNextChapterPullContainer(
+        canPullPrevious = hasPreviousChapter && onFirstPage && onEnterPreviousChapter != null && !zoomState.isZoomed,
+        previousChapterTitle = previousChapterTitle,
+        onEnterPreviousChapter = onEnterPreviousChapter,
+        canPullNext = hasNextChapter && onLastPage && onEnterNextChapter != null && !zoomState.isZoomed,
+        nextChapterTitle = nextChapterTitle,
+        onEnterNextChapter = onEnterNextChapter,
+        allowDirectVerticalPull = true,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        HorizontalPager(
+            modifier = readerModifier,
+            state = pagerState,
+            userScrollEnabled = !tapOnly && !zoomState.isZoomed
+        ) { page ->
+            val item = list.getOrNull(page) ?: return@HorizontalPager
+            ComicPicImage(
+                comicPicImageState = item,
+                modifier = Modifier
+                    .fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                networkGeneration = networkGeneration,
+                batchRetryGeneration = batchRetryGeneration,
+                onRetryAllFailed = comicReadViewModel::retryFailedPages,
+                loadPage = comicReadViewModel::loadPageImage,
+            )
+        }
     }
 }

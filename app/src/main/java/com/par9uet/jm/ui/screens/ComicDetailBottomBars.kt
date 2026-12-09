@@ -1,5 +1,7 @@
 package com.par9uet.jm.ui.screens
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,8 +27,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import com.par9uet.jm.ui.interaction.rememberFavoritePulse
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -34,6 +38,12 @@ import androidx.compose.ui.unit.em
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
+
+/** 平板分屏极窄时自动回退到单条通栏底栏，保证每个操作图标至少保持 48dp 触控热区。 */
+internal val TabletSplitBottomBarMinWidth: Dp = 440.dp
+
+internal fun useSplitTabletBottomBar(tabletEnabled: Boolean, viewportWidth: Dp): Boolean =
+    tabletEnabled && viewportWidth >= TabletSplitBottomBarMinWidth
 
 /**
  * 平板底栏始终锚定左右下角，旋转时使用新窗口的边缘，不沿旧横屏绝对坐标飞回。
@@ -46,6 +56,7 @@ internal fun ComicDetailTabletBottomBar(
     lastReadChapterId: Int?,
     collectEnabled: Boolean,
     onCollect: () -> Unit,
+    onChooseFavoriteFolder: () -> Unit,
     onRelated: () -> Unit,
     onDownload: () -> Unit,
     onRead: (Int) -> Unit,
@@ -97,6 +108,8 @@ internal fun ComicDetailTabletBottomBar(
                     size = iconCellSize,
                     enabled = collectEnabled,
                     onClick = onCollect,
+                    onLongClick = onChooseFavoriteFolder,
+                    onLongClickLabel = if (comic.isCollect) "移动到收藏夹" else "选择收藏夹",
                 )
                 DetailIconAction(
                     icon = Icons.Default.AutoAwesome,
@@ -128,6 +141,7 @@ internal fun ComicDetailBottomBar(
     lastReadChapterId: Int?,
     collectEnabled: Boolean,
     onCollect: () -> Unit,
+    onChooseFavoriteFolder: () -> Unit,
     onRelated: () -> Unit,
     onDownload: () -> Unit,
     onRead: (Int) -> Unit,
@@ -174,6 +188,8 @@ internal fun ComicDetailBottomBar(
                     size = iconCellSize,
                     enabled = collectEnabled,
                     onClick = onCollect,
+                    onLongClick = onChooseFavoriteFolder,
+                    onLongClickLabel = if (comic.isCollect) "移动到收藏夹" else "选择收藏夹",
                 )
                 DetailIconAction(
                     icon = Icons.Default.AutoAwesome,
@@ -207,6 +223,8 @@ internal fun DetailIconAction(
     tint: androidx.compose.ui.graphics.Color? = null,
     size: Dp,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val pulse = rememberFavoritePulse()
     val contentColor = when {
@@ -214,19 +232,35 @@ internal fun DetailIconAction(
         tint != null -> tint
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    IconButton(
-        modifier = Modifier.size(size),
-        enabled = enabled,
-        onClick = {
-            if (pulseOnClick) pulse.trigger()
-            onClick()
-        },
-    ) {
+    val click = {
+        if (pulseOnClick) pulse.trigger()
+        onClick()
+    }
+    val iconContent: @Composable () -> Unit = {
         Icon(
             modifier = Modifier.graphicsLayer { scaleX = pulse.scale; scaleY = pulse.scale },
             imageVector = icon,
             contentDescription = contentDescription,
             tint = contentColor,
         )
+    }
+    if (onLongClick == null) {
+        IconButton(modifier = Modifier.size(size), enabled = enabled, onClick = click, content = iconContent)
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = click,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = onLongClickLabel,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            iconContent()
+        }
     }
 }

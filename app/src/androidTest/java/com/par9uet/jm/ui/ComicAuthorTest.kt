@@ -3,7 +3,7 @@ package com.par9uet.jm.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.screens.ComicTitleAndAuthors
 import org.junit.Assert.assertEquals

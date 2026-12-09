@@ -134,6 +134,25 @@ class LocalSettingManager(
     override fun setNightLocalModePromptDate(date: String): Boolean =
         updateSetting { it.copy(nightLocalModePromptDate = date) }
 
+    @Synchronized
+    fun consumeFavoriteFolderHint(): Boolean {
+        if (_securityLoadBlocked.value) ensureLoaded()
+        if (_securityLoadBlocked.value || _localSettingState.value.favoriteFolderHintShown) return false
+        return updateSetting { it.copy(favoriteFolderHintShown = true) }
+    }
+
+    fun lastAutoSignInDate(accountId: Int): String =
+        if (accountId <= 0) "" else _localSettingState.value.lastAutoSignInDateByAccount.orEmpty()[accountId].orEmpty()
+
+    fun markAutoSignInDate(accountId: Int, date: String): Boolean {
+        if (accountId <= 0 || date.isBlank()) return false
+        return updateSetting { current ->
+            current.copy(
+                lastAutoSignInDateByAccount = current.lastAutoSignInDateByAccount.orEmpty() + (accountId to date),
+            )
+        }
+    }
+
     /** 冷启动静默检查更新开关；检查失败由协调器静默吞掉，不弹错。 */
     fun setAutoCheckUpdateEnabled(enabled: Boolean) =
         updateSetting { it.copy(autoCheckUpdateEnabled = enabled) }
@@ -165,12 +184,6 @@ class LocalSettingManager(
     fun setHideNavigationButtons(hidden: Boolean) =
         updateSetting { it.copy(hideNavigationButtons = hidden) }
 
-    /**
-     * 首次判定平板布局：只在还没有值的时候落盘，之后由设置开关独占。
-     * 手机侧由 `rememberTabletLayout` 直接写 false；平板侧留给询问弹窗/设置开关
-     * 写入 true/false。调用方必须在窗口宽度已知时才调用。
-     * @return true 表示已经有值，或本次写入已确认。
-     */
     fun seedTabletLayoutEnabled(detected: Boolean): Boolean {
         if (_localSettingState.value.tabletLayoutEnabled != null) return true
         return updateSetting { it.copy(tabletLayoutEnabled = detected) }
@@ -371,6 +384,8 @@ class LocalSettingManager(
                 appLockPattern = current.appLockPattern,
                 appLockUnlockMode = current.appLockUnlockMode,
                 onboardingCompleted = onboardingCompleted,
+                lastAutoSignInDateByAccount = current.lastAutoSignInDateByAccount,
+                favoriteFolderHintShown = current.favoriteFolderHintShown || setting.favoriteFolderHintShown,
             )
         }) {
             // Persist failed after a successful alias switch: restore the previous entry.
@@ -529,6 +544,13 @@ class LocalSettingManager(
      */
     @Synchronized
     private fun updateSetting(update: (LocalSetting) -> LocalSetting): Boolean {
+        // Fail closed when initial encrypted settings load was blocked: try reloading first
+        // so background writes (e.g., auto sign-in date) merge onto the real persisted config
+        // instead of overwriting app lock and user preferences with defaults.
+        if (_securityLoadBlocked.value) {
+            ensureLoaded()
+            if (_securityLoadBlocked.value) return false
+        }
         val next = enabledDefaults(update(_localSettingState.value))
         return when (persistence.persist(next)) {
             StorageWriteResult.Success -> {

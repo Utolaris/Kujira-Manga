@@ -1,7 +1,4 @@
-package com.par9uet.jm.store
-import com.par9uet.jm.favorites.data.FavoriteStore
-import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
-import com.par9uet.jm.favorites.data.FavoriteRemoteItem
+package com.par9uet.jm.favorites.data
 
 import androidx.paging.PagingSource
 import androidx.room.Room
@@ -9,8 +6,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.database.AppDatabase
-import com.par9uet.jm.favorites.data.FavoriteRemotePage
-import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
 import com.par9uet.jm.favorites.usecase.SyncFavorites
@@ -150,6 +145,35 @@ class FavoriteStoreSyncTest {
         store.applyMetadata(accountId, metadata.copy(tags = listOf("新标签")), 300)
         assertEquals(setOf("favorite_comics", "favorite_metadata", "favorite_metadata_terms"), writtenTables())
         assertEquals(listOf("新标签"), database.favoriteComicDao().getAll(accountId).single().tagList)
+    }
+
+    @Test
+    fun newerFolderRefreshSurvivesAnOlderSyncButCanBeRemovedByALaterSnapshot() = runBlocking {
+        seed()
+        val newFolder = mapOf(3 to "新收藏夹")
+        store.cacheFolders(accountId, newFolder)
+        val refreshedAt = database.favoriteFolderDao().getAll(accountId).single { it.folderId == 3 }.lastSyncedAt
+        clearWrites()
+        store.cacheFolders(accountId, newFolder)
+        assertEquals(emptySet<String>(), writtenTables())
+
+        store.reconcileLightweightSnapshot(
+            accountId, 0, listOf(item), folders,
+            syncedAt = refreshedAt + 1, folderSnapshotStartedAt = refreshedAt - 1,
+        )
+        assertEquals("新收藏夹", store.getCachedFolders(accountId)["3"])
+        store.replaceAllSnapshot(
+            accountId, listOf(item), folders, listOf(metadata), refreshedAt + 2, refreshedAt + 2,
+            folderMemberships = mapOf(2 to listOf(item.albumId)),
+            folderSnapshotStartedAt = refreshedAt - 1,
+        )
+        assertEquals("新收藏夹", store.getCachedFolders(accountId)["3"])
+
+        store.reconcileLightweightSnapshot(
+            accountId, 0, listOf(item), folders,
+            syncedAt = refreshedAt + 3, folderSnapshotStartedAt = refreshedAt + 2,
+        )
+        assertFalse(store.getCachedFolders(accountId).containsKey("3"))
     }
 
     private suspend fun seed(listItem: FavoriteRemoteItem = item, full: FavoriteMetadataPayload = metadata) {

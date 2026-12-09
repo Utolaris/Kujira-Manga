@@ -15,17 +15,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.par9uet.jm.data.models.Comment
@@ -35,14 +31,13 @@ import kotlinx.coroutines.launch
 import org.koin.compose.getKoin
 
 @Composable
-internal fun rememberCommentCopyAction(content: String): () -> Unit {
+internal fun rememberCommentCopyAction(body: CommentBodyTextModel): () -> Unit {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val toastManager: ToastManager = getKoin().get()
-    val text = remember(content) { content.toSafeAnnotatedComment().text }
     return {
         scope.launch {
-            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("评论内容", text)))
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("评论内容", body.copyText)))
             toastManager.showAsync("已复制评论内容")
         }
     }
@@ -54,6 +49,17 @@ fun Comment(
     showSource: Boolean = false,
     onClick: (() -> Unit)? = null,
     action: (@Composable () -> Unit)? = null
+) {
+    Comment(comment, rememberCommentBody(comment.content), showSource, onClick, action)
+}
+
+@Composable
+internal fun Comment(
+    comment: Comment,
+    body: CommentBodyTextModel,
+    showSource: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val remoteImageHost = LocalRemoteImageHost.current
     val avatarModel = if (comment.avatar.startsWith("http://", ignoreCase = true) ||
@@ -106,11 +112,7 @@ fun Comment(
                     style = MaterialTheme.typography.labelSmall
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                val content = comment.content.toSafeAnnotatedComment()
-                Text(
-                    text = content,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                CommentBodyText(body, MaterialTheme.typography.bodyMedium)
                 action?.let {
                     Spacer(modifier = Modifier.height(6.dp))
                     it.invoke()
@@ -133,20 +135,4 @@ private fun Comment.sourceText(): String {
     return listOf(comicText, chapterText)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
-}
-
-private fun String.toSafeAnnotatedComment(): AnnotatedString {
-    if (isBlank()) return AnnotatedString("")
-    return runCatching {
-        AnnotatedString.fromHtml(htmlString = this)
-    }.getOrElse {
-        AnnotatedString(stripHtmlTags())
-    }
-}
-
-private fun String.stripHtmlTags(): String {
-    return replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("<[^>]+>"), "")
-        .trim()
 }

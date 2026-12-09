@@ -275,8 +275,7 @@ internal fun CoverDetailTransition(
                 if (animateEntrance) motion.enter()
             }
         }
-        // Drain edge progress without mutating detail layers. Cancellation changes nothing;
-        // only a committed gesture starts the exact same exit as BackIconButton.
+        // System Back and BackIconButton share the same detail exit.
         HierarchicalBackHandler { motion.dismiss { latestExit() } }
         val nested = remember(motion) {
             object : NestedScrollConnection {

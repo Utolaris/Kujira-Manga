@@ -84,4 +84,26 @@ class TabletDetailLayoutTest {
         assertEquals(0.dp, tabletDetailCoverWidth(1000.dp, 180.dp, 100.dp, 100.dp))
         assertEquals(0.dp, tabletDetailCoverWidth(40.dp, 1000.dp, 100.dp, 100.dp))
     }
+
+    @Test fun `tablet detection preserves small portrait tablets and split launches while phones stay false`() {
+        assertFalse(isTabletDeviceViewport(390.dp, 844.dp, smallestScreenWidthDp = 390))
+        assertTrue(isTabletDeviceViewport(600.dp, 960.dp, smallestScreenWidthDp = 600))
+        assertTrue(isTabletDeviceViewport(380.dp, 800.dp, smallestScreenWidthDp = 600))
+        assertTrue(isTabletDeviceViewport(720.dp, 540.dp, smallestScreenWidthDp = 540))
+    }
+
+    @Test fun `narrow tablet split falls back to single bottom bar while normal tablet keeps split groups`() {
+        assertFalse(useSplitTabletBottomBar(tabletEnabled = false, viewportWidth = 900.dp))
+        assertFalse(useSplitTabletBottomBar(tabletEnabled = true, viewportWidth = 360.dp))
+        assertFalse(useSplitTabletBottomBar(tabletEnabled = true, viewportWidth = 439.dp))
+        assertTrue(useSplitTabletBottomBar(tabletEnabled = true, viewportWidth = 440.dp))
+        assertTrue(useSplitTabletBottomBar(tabletEnabled = true, viewportWidth = 1024.dp))
+    }
+
+    @Test fun `tablet modal width is bounded on wide landscape and never shrinks below safe minimum on split`() {
+        assertEquals(640.dp, com.par9uet.jm.ui.glass.resolveTabletModalWidth(1280.dp))
+        assertEquals(600.dp, com.par9uet.jm.ui.glass.resolveTabletModalWidth(800.dp))
+        assertEquals(360.dp, com.par9uet.jm.ui.glass.resolveTabletModalWidth(400.dp))
+        assertEquals(308.dp, com.par9uet.jm.ui.glass.resolveTabletModalWidth(340.dp))
+    }
 }

@@ -101,6 +101,18 @@ internal class FavoriteLocalMutationStore(
         )
     }
 
+    override suspend fun cacheFolders(accountId: Int, folders: Map<Int, String>) {
+        if (accountId <= 0 || folders.isEmpty()) return
+        database.withTransaction {
+            val existingNames = folderDao.getAll(accountId).associate { it.folderId to it.name }
+            val now = System.currentTimeMillis()
+            val changed = folders.mapNotNull { (id, name) ->
+                if (existingNames[id] == name) null else FavoriteFolderEntity(accountId, id, name, now)
+            }
+            if (changed.isNotEmpty()) folderDao.upsertAll(changed)
+        }
+    }
+
     override suspend fun renameFolder(accountId: Int, folderId: Int, name: String) {
         if (accountId <= 0 || folderId <= FAVORITE_SCOPE_ALL || name.isBlank()) return
         cacheFolder(accountId, folderId, name)

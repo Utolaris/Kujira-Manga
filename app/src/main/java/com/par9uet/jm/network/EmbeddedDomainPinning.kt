@@ -113,11 +113,18 @@ internal class EmbeddedDomainPinning(
                 return@launch
             }
             synchronized(lock) {
-                val pool = domainManager.domains.toList()
-                val winner = domainManager.getBestDomain()
-                if (pool.isEmpty() || winner.isNullOrBlank()) {
+                val rawPool = domainManager.domains.toList()
+                val pool = filterOfficialApiDomains(rawPool)
+                if (pool.isEmpty()) {
                     logError("EmbeddedDomain", "域名池为空，跳过固定")
                     return@launch
+                }
+                val rawWinner = domainManager.getBestDomain()
+                val winner = if (rawWinner != null && rawWinner in pool) {
+                    rawWinner
+                } else {
+                    domainManager.updateDomains(pool)
+                    domainManager.getBestDomain()?.takeIf { it in pool } ?: pool.first()
                 }
                 candidatePool = pool
                 domainManager.updateDomains(listOf(winner))
@@ -173,11 +180,11 @@ internal class EmbeddedDomainPinning(
         }
         scope.launch {
             val outcome = runCatching {
-                val pool = synchronized(lock) { candidatePool }
+                val pool = filterOfficialApiDomains(synchronized(lock) { candidatePool })
                 if (pool.isEmpty()) return@runCatching null
                 domainManager.updateDomains(pool)
                 domainManager.probeAllDomains(probe)
-                domainManager.getBestDomain()
+                domainManager.getBestDomain()?.takeIf { it in pool } ?: pool.first()
             }
             synchronized(lock) {
                 val next = outcome.getOrNull()
@@ -202,8 +209,8 @@ internal class EmbeddedDomainPinning(
         /** 等 SDK 初始化的上限。超过就放弃固定（保持现状）。 */
         const val DEFAULT_READY_TIMEOUT_MS = 15_000L
 
-        /** 连续多少次服务端/传输失败才认定「这个域名崩了」。 */
-        const val DEFAULT_COLLAPSE_THRESHOLD = 6
+        /** 连续多少次服务端/传输失败才认定「这个域名崩了」（对齐官方 3 次重试预算）。 */
+        const val DEFAULT_COLLAPSE_THRESHOLD = 3
 
         private const val POLL_INTERVAL_MS = 100L
 
@@ -217,6 +224,7 @@ internal class EmbeddedDomainPinning(
          */
         fun outcomeForStatus(code: Int): DomainAttemptOutcome = when {
             code in 200..399 -> DomainAttemptOutcome.SUCCESS
+            code == 421 -> DomainAttemptOutcome.SERVER_ERROR
             code in 400..499 -> DomainAttemptOutcome.CLIENT_ERROR
             else -> DomainAttemptOutcome.SERVER_ERROR
         }

@@ -30,7 +30,15 @@ class CommentKeywordFilter(keywords: List<String>) {
 
 /** Filter after the raw pager cache so editing keywords can also restore previously hidden rows. */
 fun PagingData<Comment>.filterBlockedComments(keywords: List<String>): PagingData<Comment> {
-    if (keywords.isEmpty()) return this
     val matcher = CommentKeywordFilter(keywords)
-    return filter { !matcher.matches(it.content) }.map(matcher::filterReplies)
+    return filter { !matcher.matches(it.content) }
+        .map { matcher.filterReplies(it).withoutEmptyReplies() }
+        .filter { it.replyCommentList.isNotEmpty() || parseCommentBody(it.content).hasContent }
+}
+
+internal fun Comment.withoutEmptyReplies(): Comment {
+    if (replyCommentList.isEmpty()) return this
+    val replies = replyCommentList.map { it.withoutEmptyReplies() }
+        .filter { it.replyCommentList.isNotEmpty() || parseCommentBody(it.content).hasContent }
+    return if (replies == replyCommentList) this else copy(replyCommentList = replies)
 }

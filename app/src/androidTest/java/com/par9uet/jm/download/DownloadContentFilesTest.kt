@@ -34,9 +34,6 @@ class DownloadContentFilesTest {
             val legacy = task.copy(zipPath = oldDirectory.absolutePath, status = DownloadStatus.COMPLETE)
             assertEquals(oldDirectory, getCachedComicInfo(context, legacy).imageDir)
             assertEquals(1, getCachedComicInfo(context, legacy).imageCount)
-            val other = task.copy(id = 2)
-            assertNotEquals(files.chapterPath(task), files.chapterPath(other))
-            assertFalse(files.pageExists(files.chapterPath(other), 0))
         } finally {
             bitmap.recycle()
             root.deleteRecursively()

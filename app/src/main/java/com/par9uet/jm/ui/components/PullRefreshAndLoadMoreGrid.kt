@@ -84,10 +84,9 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
                     }
                 }
             }
-            // 动画模式要求 key 稳定：插入新条目时旧条目的 key 不变，animateItem 才能把
-            // 「新增」和「位移」区分开。业务 key 只在真的撞车时才追加序号（分页竞态
-            // 下的偏移重复），避免默认的 "#index" 后缀让一次插入把所有条目都变成新 key。
-            val stableKeys: List<Any?> = if (animateItems) {
+            // 始终使用稳定业务 key（仅在分页竞态出现重复 id 时追加序号），
+            // 避免同步插入/更新条目时 "#index" 导致所有后续条目 key 变化，使 LazyGrid 丢失锚点而跳动对齐。
+            val stableKeys: List<Any?> = run {
                 val seen = HashMap<Any, Int>()
                 List(lazyPagingItems.itemCount) { index ->
                     val item = lazyPagingItems.peek(index)
@@ -100,17 +99,10 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
                         if (ordinal == 0) base else "$base~dup$ordinal"
                     }
                 }
-            } else {
-                emptyList()
             }
             // 同一 key 同时用于布局与封面可见性；顶部错误项不影响漫画的视口判断。
             val itemKey: (Int) -> Any = { index ->
-                val item = lazyPagingItems.peek(index)
-                when {
-                    item == null -> "paging_placeholder_$index"
-                    animateItems -> stableKeys[index]!!
-                    else -> "${key(item)}#$index"
-                }
+                stableKeys[index] ?: "paging_placeholder_$index"
             }
             items(
                 lazyPagingItems.itemCount,

@@ -123,11 +123,11 @@ class SyncFavoritesTest {
         override suspend fun replaceAllSnapshot(
             accountId: Int, remoteItems: List<FavoriteRemoteItem>, remoteFolders: Map<Int, String>,
             metadata: List<FavoriteMetadataPayload>, syncedAt: Long, forceRefreshedAt: Long,
-            folderMemberships: Map<Int, List<Int>>,
+            folderMemberships: Map<Int, List<Int>>, folderSnapshotStartedAt: Long,
         ) { replacements += accountId to remoteItems.map { it.albumId }; onReplace() }
         override suspend fun reconcileLightweightSnapshot(
             accountId: Int, scopeFolderId: Int, remoteItems: List<FavoriteRemoteItem>,
-            remoteFolders: Map<Int, String>, syncedAt: Long,
+            remoteFolders: Map<Int, String>, syncedAt: Long, folderSnapshotStartedAt: Long,
         ) = FavoriteSyncDelta(0, 0, 0, remoteItems.size, remoteItems.map { it.albumId })
         override suspend fun applyMetadata(accountId: Int, payload: FavoriteMetadataPayload, syncedAt: Long) {
             appliedMetadata += payload.albumId

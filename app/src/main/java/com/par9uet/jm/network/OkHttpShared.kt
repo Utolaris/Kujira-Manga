@@ -10,9 +10,9 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import com.par9uet.jm.BuildConfig
 
-/** CDN/元数据共享连接池：各客户端可独立 Dispatcher，但共用 TLS/HTTP2 连接。 */
+/** CDN/元数据共享连接池：60s 空闲回收避免移动网络 NAT 静默断链导致首包僵死。 */
 fun createCdnConnectionPool(): ConnectionPool =
-    ConnectionPool(maxIdleConnections = 10, keepAliveDuration = 5, timeUnit = TimeUnit.MINUTES)
+    ConnectionPool(maxIdleConnections = 10, keepAliveDuration = 60, timeUnit = TimeUnit.SECONDS)
 
 /** HTTP 响应缓存（ETag/304）。阅读页自研磁盘缓存，不挂此 Cache。 */
 fun createHttpCache(directory: File, maxBytes: Long): Cache {

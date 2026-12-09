@@ -110,15 +110,6 @@ class CacheCleanupViewModel(
         refresh()
     }
 
-    /**
-     * 用户调档。
-     *
-     * 额度先落盘——受控组件的自裁剪全都订阅这条设置流，晚一步它们就还挂在旧上限上。
-     * 但落盘不等于收尾：组件只会把**自己那一份**压回新份额（Coil 还要等下一次写入才真裁），
-     * common / decode / pdf 与残留目录没人替用户删。所以调低到当前受控占用之下时，
-     * 再挂一个 [CacheCleanPrompt] 把删除与否交回用户；其余情况（调高、调平、无限制）
-     * 一律清空，顺带把上一轮遗留的询问收掉。
-     */
     fun setBudgetMb(mb: Int) {
         val previousMb = localSettingManager.cacheBudgetMb.value
         localSettingManager.setCacheBudgetMb(mb)

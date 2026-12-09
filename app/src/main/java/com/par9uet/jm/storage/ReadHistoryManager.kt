@@ -130,6 +130,13 @@ class ReadHistoryManager(
         }?.key
     }
 
+    /** 仅从本地历史解析已知的归属 key（合集父 id 或单话自身 id）；未知时返回 null，避免提前错写新条目。 */
+    fun existingHistoryKeyForChapter(chapterId: Int): Int? {
+        if (chapterId <= 0 || !ensureLoaded()) return null
+        return seriesIdForChapter(chapterId)
+            ?: chapterId.takeIf { _readHistoryState.value.containsKey(it) }
+    }
+
     fun readChapterIds(
         comicKey: Int,
         history: Map<Int, ComicReadHistory> = _readHistoryState.value

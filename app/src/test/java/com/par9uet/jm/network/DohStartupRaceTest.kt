@@ -20,7 +20,16 @@ class DohStartupRaceTest {
                 val prefs = object : DohPreferences {
                     override val doh = MutableStateFlow(DohSettingsState(enabled = true, autoStart = true))
                 }
-                val manager = DohManager(prefs, UnusedEditor)
+                val manager = DohManager(prefs, UnusedEditor) { server, preferIpv6, useDeviceCerts, allowFallback, random ->
+                    Thread.sleep(2)
+                    DohResolver(
+                        server = server,
+                        preferIpv6 = preferIpv6,
+                        useDeviceCertificates = useDeviceCerts,
+                        random = random,
+                        allowFallback = allowFallback,
+                    ) { it.build() }
+                }
                 val start = CountDownLatch(1)
                 val lookups = (1..8).map {
                     workers.submit<List<String>> {

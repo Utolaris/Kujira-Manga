@@ -4,8 +4,6 @@ import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -47,9 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import com.par9uet.jm.core.performMenuOpenHaptic
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +58,7 @@ import com.par9uet.jm.ui.glass.GlassAnchoredMenuState
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
 import com.par9uet.jm.ui.glass.glassMenuAnchor
+import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.favorites.model.FavoritesIntent
 import com.par9uet.jm.favorites.presentation.FavoritesViewModel
 
@@ -169,12 +168,12 @@ private fun FavoritesGlassFolderTitle(
     menuState: GlassAnchoredMenuState,
     modifier: Modifier = Modifier,
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
+    val view = LocalView.current
     Box(
         modifier = modifier
             .glassMenuAnchor(menuState)
             .clickable {
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                view.performMenuOpenHaptic()
                 menuState.open()
             },
         contentAlignment = Alignment.Center,
@@ -224,17 +223,18 @@ internal fun FavoritesVariableGlassTopBar(
         }
     }
 
+    val duration = if (motionEnabled()) 160 else 0
     val modeTransition = updateTransition(targetState = mode, label = "favorites-toolbar-mode")
     val normalSurfaceAlpha by modeTransition.animateFloat(
-        transitionSpec = { tween(260) },
+        transitionSpec = { tween(duration) },
         label = "favorites-normal-glass-alpha",
     ) { if (it == FavoritesToolbarMode.NORMAL) 1f else 0f }
     val searchSurfaceAlpha by modeTransition.animateFloat(
-        transitionSpec = { tween(260) },
+        transitionSpec = { tween(duration) },
         label = "favorites-search-glass-alpha",
     ) { if (it == FavoritesToolbarMode.SEARCH) 1f else 0f }
     val selectionSurfaceAlpha by modeTransition.animateFloat(
-        transitionSpec = { tween(260) },
+        transitionSpec = { tween(duration) },
         label = "favorites-selection-glass-alpha",
     ) { if (it == FavoritesToolbarMode.SELECTION) 1f else 0f }
 
@@ -243,8 +243,7 @@ internal fun FavoritesVariableGlassTopBar(
             .fillMaxWidth()
             .height(statusBarInset + FavoritesToolbarDefaults.toolbarHeight + FavoritesToolbarDefaults.outerMargin),
         transitionSpec = {
-            (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { it / 14 }) togetherWith
-                (fadeOut(tween(220)) + slideOutHorizontally(tween(220)) { -it / 14 })
+            fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
         },
         contentAlignment = Alignment.TopCenter,
     ) { targetMode ->

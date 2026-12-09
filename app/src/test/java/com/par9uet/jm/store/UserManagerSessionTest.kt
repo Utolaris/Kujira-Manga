@@ -52,10 +52,6 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * 服务端真实报文形状（`/login` 被拒时）。注意 JSON 会把 `/` 转义成 `\/`，
- * 所以匹配规则只靠转义点之前的中文片段 —— 见 `isExplicitCredentialRejection`。
- */
 private const val EXPLICIT_CREDENTIAL_REJECTION_MESSAGE =
     "内置API登录失败：Request failed with code: 401, error message: " +
         "{\"code\":401,\"data\":[],\"errorMsg\":\"無效的用戶名和\\/或密碼！\"}"

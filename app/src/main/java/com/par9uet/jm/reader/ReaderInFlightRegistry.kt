@@ -27,6 +27,7 @@ internal class ReaderLoadHandle internal constructor(
     private val priorityRef: AtomicReference<ReaderRequestPriority>,
     private val visibleConsumers: AtomicInteger,
     private val visibleRequests: ReaderVisibleRequestTracker,
+    private val observeVisibilityAction: ((Boolean) -> Unit) -> AutoCloseable = { AutoCloseable {} },
 ) {
     val priority: ReaderRequestPriority
         get() = priorityRef.get()
@@ -36,6 +37,9 @@ internal class ReaderLoadHandle internal constructor(
 
     val hasVisibleRequest: Boolean
         get() = visibleRequests.hasVisibleRequest
+
+    fun observeVisibility(onChange: (Boolean) -> Unit): AutoCloseable =
+        observeVisibilityAction(onChange)
 
     suspend fun awaitVisible() {
         while (!isVisible) delay(24L)
@@ -76,6 +80,8 @@ internal class ReaderInFlightRegistry<K, V>(
         val backgroundConsumers: AtomicInteger,
         val valueRef: AtomicReference<V?>,
         val cleanupStarted: AtomicBoolean,
+        val visibilityLock: Any = Any(),
+        val visibilityObservers: LinkedHashSet<(Boolean) -> Unit> = LinkedHashSet(),
     )
 
     private val entries = ConcurrentHashMap<K, Entry<V>>()
@@ -84,7 +90,7 @@ internal class ReaderInFlightRegistry<K, V>(
         priority: ReaderRequestPriority,
         loader: suspend (ReaderLoadHandle) -> V,
     ): V {
-        val lease = acquire(key, priority, loader)
+        val lease = acquire(key, priority, loader = loader)
         return try {
             lease.value
         } finally {
@@ -95,6 +101,7 @@ internal class ReaderInFlightRegistry<K, V>(
     suspend fun acquire(
         key: K,
         priority: ReaderRequestPriority,
+        parentHandle: ReaderLoadHandle? = null,
         loader: suspend (ReaderLoadHandle) -> V,
     ): ReaderInFlightLease<V> {
         val created = createEntry(key, loader)
@@ -103,13 +110,16 @@ internal class ReaderInFlightRegistry<K, V>(
         if (existing != null) created.deferred.cancel()
 
         retain(selected, priority)
+        val mirror = parentHandle?.let { attachVisibilityMirror(key, selected, it) }
         selected.deferred.start()
         return try {
             val value = selected.deferred.await()
+            mirror?.close()
             ReaderInFlightLease(value) {
                 release(key, selected, priority)
             }
         } catch (error: Throwable) {
+            mirror?.close()
             release(key, selected, priority)
             throw error
         }
@@ -186,8 +196,24 @@ internal class ReaderInFlightRegistry<K, V>(
         val backgroundConsumers = AtomicInteger()
         val valueRef = AtomicReference<V?>(null)
         val cleanupStarted = AtomicBoolean(false)
-        val handle = ReaderLoadHandle(priorityRef, visibleConsumers, visibleRequestTracker)
         lateinit var entry: Entry<V>
+        val observeVisibility: ((Boolean) -> Unit) -> AutoCloseable = { observer ->
+            synchronized(entry.visibilityLock) {
+                entry.visibilityObservers.add(observer)
+                observer(entry.visibleConsumers.get() > 0)
+            }
+            AutoCloseable {
+                synchronized(entry.visibilityLock) {
+                    entry.visibilityObservers.remove(observer)
+                }
+            }
+        }
+        val handle = ReaderLoadHandle(
+            priorityRef = priorityRef,
+            visibleConsumers = visibleConsumers,
+            visibleRequests = visibleRequestTracker,
+            observeVisibilityAction = observeVisibility,
+        )
         val deferred = scope.async(start = CoroutineStart.LAZY) {
             loader(handle).also { valueRef.set(it) }
         }
@@ -204,11 +230,48 @@ internal class ReaderInFlightRegistry<K, V>(
         return entry
     }
 
+    private fun attachVisibilityMirror(
+        key: K,
+        entry: Entry<V>,
+        parentHandle: ReaderLoadHandle,
+    ): AutoCloseable {
+        val lock = Any()
+        var held = false
+        var detached = false
+        val observerHandle = parentHandle.observeVisibility { visible ->
+            synchronized(lock) {
+                if (detached) return@observeVisibility
+                if (visible && !held) {
+                    held = true
+                    retain(entry, ReaderRequestPriority.VISIBLE)
+                } else if (!visible && held) {
+                    held = false
+                    release(key, entry, ReaderRequestPriority.VISIBLE)
+                }
+            }
+        }
+        return AutoCloseable {
+            observerHandle.close()
+            synchronized(lock) {
+                detached = true
+                if (held) {
+                    held = false
+                    release(key, entry, ReaderRequestPriority.VISIBLE)
+                }
+            }
+        }
+    }
+
     private fun retain(entry: Entry<V>, priority: ReaderRequestPriority) {
         if (priority == ReaderRequestPriority.VISIBLE) {
-            entry.visibleConsumers.incrementAndGet()
-            visibleRequestsTracker().retain()
-            entry.priorityRef.set(ReaderRequestPriority.VISIBLE)
+            synchronized(entry.visibilityLock) {
+                val count = entry.visibleConsumers.incrementAndGet()
+                visibleRequestsTracker().retain()
+                entry.priorityRef.set(ReaderRequestPriority.VISIBLE)
+                if (count == 1 && entry.visibilityObservers.isNotEmpty()) {
+                    entry.visibilityObservers.toList().forEach { it(true) }
+                }
+            }
             return
         }
 
@@ -224,17 +287,22 @@ internal class ReaderInFlightRegistry<K, V>(
 
     private fun release(key: K, entry: Entry<V>, priority: ReaderRequestPriority) {
         if (priority == ReaderRequestPriority.VISIBLE) {
-            entry.visibleConsumers.decrementAndGet()
-            // Count every visible consumer, not only the last consumer of a page.
-            visibleRequestsTracker().release()
-            if (entry.visibleConsumers.get() <= 0) {
-                entry.priorityRef.set(
-                    when {
-                        entry.backgroundConsumers.get() > 0 -> ReaderRequestPriority.BACKGROUND
-                        entry.prefetchConsumers.get() > 0 -> ReaderRequestPriority.PREFETCH
-                        else -> ReaderRequestPriority.PREFETCH
+            synchronized(entry.visibilityLock) {
+                val count = entry.visibleConsumers.decrementAndGet()
+                // Count every visible consumer, not only the last consumer of a page.
+                visibleRequestsTracker().release()
+                if (count <= 0) {
+                    entry.priorityRef.set(
+                        when {
+                            entry.backgroundConsumers.get() > 0 -> ReaderRequestPriority.BACKGROUND
+                            entry.prefetchConsumers.get() > 0 -> ReaderRequestPriority.PREFETCH
+                            else -> ReaderRequestPriority.PREFETCH
+                        }
+                    )
+                    if (entry.visibilityObservers.isNotEmpty()) {
+                        entry.visibilityObservers.toList().forEach { it(false) }
                     }
-                )
+                }
             }
         } else {
             when (priority) {

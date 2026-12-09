@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 供 scripts/android 与 scripts/run-instrumented-tests.sh `source` 的 Gradle JDK 守卫。
+# 供 scripts/android、scripts/run-instrumented-tests.sh 与 run-unit-tests.sh `source` 的 Gradle JDK 守卫。
 # 这是共享库，不是入口脚本，不要直接执行。
 #
 # 项目标准 JDK：Eclipse Temurin 21（brew cask 安装）

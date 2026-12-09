@@ -29,7 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import com.par9uet.jm.core.performToggleHaptic
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -97,17 +99,22 @@ internal fun LocalSettingsSwitchRow(
     valueMaxLines: Int = 1,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val view = LocalView.current
+    val toggleWithHaptic: (Boolean) -> Unit = { next ->
+        view.performToggleHaptic(next)
+        onCheckedChange(next)
+    }
     SettingsBaseRow(
         icon = icon,
         title = title,
         value = valueText ?: if (value) "\u5f00\u542f" else "\u5173\u95ed",
         valueMaxLines = valueMaxLines,
-        onClick = { if (enabled) onCheckedChange(!value) },
+        onClick = { if (enabled) toggleWithHaptic(!value) },
         trailingContent = {
             Switch(
                 checked = value,
                 enabled = enabled,
-                onCheckedChange = onCheckedChange
+                onCheckedChange = toggleWithHaptic
             )
         }
     )

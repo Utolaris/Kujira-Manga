@@ -146,13 +146,27 @@ internal class ReaderRemoteFetcher(
             )
         }
         val first = select<OpenedSelection> {
-            primary.onAwait { OpenedSelection(it, other = secondary) }
-            secondary.onAwait { OpenedSelection(it, other = primary) }
+            primary.onAwait { OpenedSelection(it, url = primaryUrl, candidate = ReaderRemoteCandidate.PRIMARY, other = secondary, otherUrl = secondaryUrl, otherCandidate = ReaderRemoteCandidate.SECONDARY) }
+            secondary.onAwait { OpenedSelection(it, url = secondaryUrl, candidate = ReaderRemoteCandidate.SECONDARY, other = primary, otherUrl = primaryUrl, otherCandidate = ReaderRemoteCandidate.PRIMARY) }
         }
         first.result.getOrNull()?.let { opened ->
             cancelOpenedLoser(first.other)
-            val winner = readOpened(opened, shouldPreempt).getOrThrow()
-            return@supervisorScope winner
+            val bodyResult = readOpened(opened, shouldPreempt)
+            bodyResult.getOrNull()?.let { winner ->
+                return@supervisorScope winner
+            }
+            val fallback = fetchCandidate(
+                url = first.otherUrl,
+                candidate = first.otherCandidate,
+                acquirePermit = acquirePermit,
+                shouldPreempt = shouldPreempt,
+            )
+            fallback.getOrNull()?.let { winner ->
+                return@supervisorScope winner
+            }
+            throw fallback.exceptionOrNull()
+                ?: bodyResult.exceptionOrNull()
+                ?: ReaderImageException("CDN 请求失败")
         }
 
         val secondResult = first.other.await()
@@ -259,9 +273,14 @@ internal class ReaderRemoteFetcher(
                 }
             })
             onEnqueued()
+            val deadlineMillis = clockMillis() + HEADER_TIMEOUT_MILLIS
             while (true) {
                 if (shouldPreempt()) throw ReaderBackgroundPreempted()
-                val response = withTimeoutOrNull(PREEMPT_POLL_MILLIS) { completed.await() }
+                val remaining = deadlineMillis - clockMillis()
+                if (remaining <= 0L) {
+                    throw java.net.SocketTimeoutException("响应头超时 (${HEADER_TIMEOUT_MILLIS}ms)")
+                }
+                val response = withTimeoutOrNull(minOf(PREEMPT_POLL_MILLIS, remaining)) { completed.await() }
                 if (response != null) {
                     delivered = true
                     return response
@@ -396,12 +415,15 @@ internal class ReaderRemoteFetcher(
         .header("Accept", "image/webp,image/*,*/*;q=0.8")
         .header("X-Requested-With", "com.JMComic3.app")
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
-        .header("Referer", REFERER)
         .build()
 
     private data class OpenedSelection(
         val result: Result<ReaderOpenedRemote>,
+        val url: String,
+        val candidate: ReaderRemoteCandidate,
         val other: Deferred<Result<ReaderOpenedRemote>>,
+        val otherUrl: String,
+        val otherCandidate: ReaderRemoteCandidate,
     )
 
     private class ReaderOpenedRemote(
@@ -427,6 +449,6 @@ internal class ReaderRemoteFetcher(
 
     private companion object {
         private const val PREEMPT_POLL_MILLIS = 12L
-        private const val REFERER = "https://18comic.vip"
+        private const val HEADER_TIMEOUT_MILLIS = 8_000L
     }
 }

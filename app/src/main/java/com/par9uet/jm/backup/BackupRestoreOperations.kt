@@ -63,42 +63,51 @@ internal class DeviceBackupRestoreOperations(
         backup: BackupFile,
         includeSettings: Boolean,
         groups: List<ComicGroupBackup>,
-    ): String {
-        val restored = mutableListOf<String>()
-        if (includeSettings) {
-            when (val section = codec.extractLocalSetting(backup)) {
-                is BackupSectionResult.Success -> {
-                    settings.applyLocalSetting(section.value)
-                    restored += "本地设置"
-                }
-                BackupSectionResult.Corrupted -> {
-                    restored += "本地设置已损坏，已跳过"
-                }
-                BackupSectionResult.Missing -> Unit
+    ): String = restoreBackup(backup, includeSettings, groups, settings, downloads, codec)
+}
+
+internal fun restoreBackup(
+    backup: BackupFile,
+    includeSettings: Boolean,
+    groups: List<ComicGroupBackup>,
+    settings: LocalSettingManager,
+    downloads: BackupTaskScheduler,
+    codec: BackupManager,
+): String {
+    val restored = mutableListOf<String>()
+    if (includeSettings) {
+        when (val section = codec.extractLocalSetting(backup)) {
+            is BackupSectionResult.Success -> {
+                settings.applyLocalSetting(section.value)
+                restored += "本地设置"
             }
-        }
-        var skippedGroups = 0
-        var validChapters = 0
-        groups.forEach { group ->
-            if (!isValidRestoreGroup(group)) {
-                skippedGroups++
-                return@forEach
+            BackupSectionResult.Corrupted -> {
+                restored += "本地设置已损坏，已跳过"
             }
-            validChapters += group.chapterCount
-            val comic = Comic.create(id = group.id, name = group.name, authorList = group.authors)
-            val chapters = group.chapters.sortedBy { it.sortOrder }.map { ComicChapter(id = it.id, name = it.name) }
-            if (chapters.size == 1 && chapters.first().name.isBlank()) downloads.downloadComic(comic)
-            else downloads.downloadChapters(comic, chapters)
+            BackupSectionResult.Missing -> Unit
         }
-        val validCount = groups.size - skippedGroups
-        if (validCount > 0) {
-            restored += "$validCount 部漫画的缓存任务（共 $validChapters 章）"
-        }
-        if (skippedGroups > 0) {
-            restored += "跳过 $skippedGroups 部无效漫画"
-        }
-        return if (restored.isEmpty()) "未找到可恢复的内容" else "已恢复：${restored.joinToString("、")}"
     }
+    var skippedGroups = 0
+    var validChapters = 0
+    groups.forEach { group ->
+        if (!isValidRestoreGroup(group)) {
+            skippedGroups++
+            return@forEach
+        }
+        validChapters += group.chapterCount
+        val comic = Comic.create(id = group.id, name = group.name, authorList = group.authors)
+        val chapters = group.chapters.sortedBy { it.sortOrder }.map { ComicChapter(id = it.id, name = it.name) }
+        if (chapters.size == 1 && chapters.first().name.isBlank()) downloads.downloadComic(comic)
+        else downloads.downloadChapters(comic, chapters)
+    }
+    val validCount = groups.size - skippedGroups
+    if (validCount > 0) {
+        restored += "$validCount 部漫画的缓存任务（共 $validChapters 章）"
+    }
+    if (skippedGroups > 0) {
+        restored += "跳过 $skippedGroups 部无效漫画"
+    }
+    return if (restored.isEmpty()) "未找到可恢复的内容" else "已恢复：${restored.joinToString("、")}"
 }
 
 internal fun isValidRestoreGroup(group: ComicGroupBackup): Boolean {

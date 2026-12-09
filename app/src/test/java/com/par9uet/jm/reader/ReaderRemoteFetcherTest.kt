@@ -345,6 +345,55 @@ class ReaderRemoteFetcherTest {
         scope.cancel()
     }
 
+    @Test
+    fun hedgeWinnerBodyFailureFallsBackToSecondaryCandidate() = runBlocking {
+        val primary = server(
+            MockResponse.Builder()
+                .code(200)
+                .headersDelay(120L, TimeUnit.MILLISECONDS)
+                .body("CORRUPT_PRIMARY")
+                .build(),
+        )
+        val secondary = MockWebServer().also { s ->
+            s.enqueue(
+                MockResponse.Builder()
+                    .code(200)
+                    .headersDelay(400L, TimeUnit.MILLISECONDS)
+                    .body("SECONDARY_CANCELED")
+                    .build(),
+            )
+            s.enqueue(MockResponse.Builder().code(200).body("SECONDARY_RECOVERED").build())
+            s.start()
+            servers += s
+        }
+        val fetcher = ReaderRemoteFetcher(
+            client = OkHttpClient.Builder()
+                .connectTimeout(2L, TimeUnit.SECONDS)
+                .readTimeout(2L, TimeUnit.SECONDS)
+                .callTimeout(3L, TimeUnit.SECONDS)
+                .build(),
+            createTemporary = {
+                File(temporaryFolder.root, "fallback-${System.nanoTime()}.tmp").apply { createNewFile() }
+            },
+            discardTemporary = File::delete,
+            validateTemporary = { file -> check(file.readText() != "CORRUPT_PRIMARY") },
+            maxSourceBytes = 2L * 1024L * 1024L,
+            readChunkBytes = 1_024,
+        )
+
+        val result = withTimeout(3_000L) {
+            fetcher.fetchHedged(
+                primaryUrl = primary.url("/media/photos/5/1.webp").toString(),
+                secondaryUrl = secondary.url("/media/photos/5/1.webp").toString(),
+                delayMillis = 30L,
+                acquirePermit = ::unboundedPermit,
+                shouldPreempt = { false },
+            )
+        }
+
+        assertEquals("SECONDARY_RECOVERED", result.file.readText())
+    }
+
     private fun server(response: MockResponse): MockWebServer = MockWebServer().also { server ->
         server.enqueue(response)
         server.start()

@@ -30,7 +30,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import com.par9uet.jm.core.performLongPressHaptic
+import com.par9uet.jm.core.performTickHaptic
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.par9uet.jm.ui.components.BackIconButton
@@ -81,6 +84,7 @@ private fun UserHistoryComicSkeleton(gridColumns: Int) {
 fun UserHistoryComicScreen(
     userViewModel: UserViewModel = koinActivityViewModel(),
 ) {
+    val view = LocalView.current
     val historyState by userViewModel.historyState.collectAsState()
     val historyEditState by userViewModel.historyEditState.collectAsState()
     val miscSettings by userViewModel.misc.collectAsState()
@@ -182,12 +186,15 @@ fun UserHistoryComicScreen(
                             selected = comic.id in historyEditState.selectedComicIds,
                             onLongClick = {
                                 if (historyEditState.editing) {
+                                    view.performTickHaptic()
                                     userViewModel.toggleHistorySelected(comic.id)
                                 } else {
+                                    view.performLongPressHaptic()
                                     userViewModel.enterHistoryEdit(comic.id)
                                 }
                             },
                             onToggleSelected = {
+                                view.performTickHaptic()
                                 userViewModel.toggleHistorySelected(comic.id)
                             },
                         )
@@ -227,12 +234,17 @@ fun UserHistoryComicScreen(
                 onRetry = userViewModel::refreshHistory,
                 onComicLongClick = { comic ->
                     if (historyEditState.editing) {
+                        view.performTickHaptic()
                         userViewModel.toggleHistorySelected(comic.id)
                     } else {
+                        view.performLongPressHaptic()
                         userViewModel.enterHistoryEdit(comic.id)
                     }
                 },
-                onComicToggleSelected = { userViewModel.toggleHistorySelected(it.id) },
+                onComicToggleSelected = {
+                    view.performTickHaptic()
+                    userViewModel.toggleHistorySelected(it.id)
+                },
             )
         }
     }

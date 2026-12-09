@@ -478,11 +478,7 @@ class EmbeddedComicDataSource(
         comicId: Int,
         folderId: String,
     ): NetWorkResult<Unit> = manageFavoriteFolder(
-        FavoriteFolderType.MOVE,
-        folderId,
-        "",
-        "移动漫画到收藏夹失败",
-        comicId.toString(),
+        FavoriteFolderType.MOVE, folderId, "", "收藏到指定文件夹失败", comicId.toString(),
     )
 
     override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> {
@@ -587,9 +583,10 @@ class EmbeddedComicDataSource(
         operation: String,
         comicId: String = "",
     ): NetWorkResult<Unit> = safeEmbeddedCall<Unit>("内置 API $operation") {
-        authenticatedEmbeddedClient.withClient { client ->
+        val result = requireNotNull(authenticatedEmbeddedClient.withClient { client ->
             client.manageFavoriteFolder(type, folderId, name, comicId)
-        }
+        })
+        check(result.isOk) { result.msg().orEmpty().ifBlank { operation } }
     }
 
     private fun ComicSearchOrderFilter.toEmbeddedOrderBy(): OrderBy = when (this) {
@@ -612,7 +609,6 @@ class EmbeddedComicDataSource(
         .url(url)
         .get()
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
-        .header("Referer", "https://18comic.vip")
         .build()
 }
 

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.foundation.combinedClickable
+import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.interaction.rememberFavoritePulse
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.foundation.layout.widthIn
@@ -60,6 +62,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -80,8 +83,39 @@ import com.par9uet.jm.ui.glass.GlassModal
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
 import com.par9uet.jm.ui.navigation.LocalMainNavController
+import com.par9uet.jm.ui.screens.FavoriteFolderDialog
+import com.par9uet.jm.ui.navigation.NavigationMotion
 import com.par9uet.jm.ui.viewModel.ComicReadViewModel
+import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
+
+internal enum class ChapterTransitionDirection {
+    Horizontal,
+    FromBottom,
+    FromTop,
+}
+
+internal fun buildChapterReadRoute(
+    chapterId: Int,
+    localOnly: Boolean,
+    seriesHistoryId: Int? = null,
+    direction: ChapterTransitionDirection = ChapterTransitionDirection.Horizontal,
+): String {
+    val transitionQuery = when (direction) {
+        ChapterTransitionDirection.Horizontal -> null
+        ChapterTransitionDirection.FromBottom -> "transition=${NavigationMotion.VerticalTransitionArg}"
+        ChapterTransitionDirection.FromTop -> "transition=${NavigationMotion.VerticalFromTopTransitionArg}"
+    }
+    return if (localOnly) {
+        if (transitionQuery != null) "localComicRead/$chapterId?$transitionQuery" else "localComicRead/$chapterId"
+    } else {
+        val queryParts = buildList {
+            if (seriesHistoryId != null && seriesHistoryId > 0) add("historyId=$seriesHistoryId")
+            if (transitionQuery != null) add(transitionQuery)
+        }
+        if (queryParts.isEmpty()) "comicRead/$chapterId" else "comicRead/$chapterId?${queryParts.joinToString("&")}"
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,31 +123,59 @@ fun ComicReadScreen(
     comicId: Int,
     historyId: Int = -1,
     localOnly: Boolean = false,
+    enterVertically: Boolean = false,
     comicReadViewModel: ComicReadViewModel = koinViewModel(),
 ) {
     val context = LocalContext.current
     val mainNavController = LocalMainNavController.current
-    val isShowToolbar by comicReadViewModel.isShowToolBar
+    val wantsToolbar by comicReadViewModel.isShowToolBar
     val size = comicReadViewModel.size
     var currentIndexState by comicReadViewModel.currentIndexState
     val readMode by comicReadViewModel.readMode.collectAsState()
     val authState by comicReadViewModel.authState.collectAsState()
     val comicPicState by comicReadViewModel.comicPicState.collectAsState()
     val comicDetailState by comicReadViewModel.comicDetailState.collectAsState()
+    val favoriteFolderPicker by comicReadViewModel.favoriteFolderPicker.collectAsState()
     val localChapterList by comicReadViewModel.localChapterList.collectAsState()
     val readHistory by comicReadViewModel.readHistoryState.collectAsState()
     val comic = comicDetailState.data
+    val picker = favoriteFolderPicker?.takeIf { !localOnly && it.comicId == comic?.id }
+    val isShowToolbar = wantsToolbar && picker == null
+    val favoriteComicId = comic?.id
+    DisposableEffect(comicReadViewModel, favoriteComicId) {
+        onDispose { favoriteComicId?.let(comicReadViewModel::dismissFavoriteFolderPicker) }
+    }
     // A parent id equal to the chapter id carries no series information; let the VM resolve it.
     val historyKeyHint = historyId.takeIf { it > 0 && it != comicId } ?: -1
     val loading = comicPicState.isLoading
+    var loadedComicId by comicReadViewModel.loadedComicId
     val initialReaderIndex = if (size > 0) currentIndexState.coerceIn(0, size - 1) else 0
-    val lazyListState = rememberLazyListState(initialFirstVisibleItemIndex = initialReaderIndex)
-    val pagerState = rememberPagerState(initialPage = initialReaderIndex) { size }
+    // 按 loadedComicId 重建滚动/翻页初始位置，确保历史页恢复完成后首次挂载阅读器即落在目标页，
+    // 避免先渲染第 0 页再 scrollToItem 跳页造成一次可见闪烁。
+    val lazyListState = remember(loadedComicId) {
+        LazyListState(firstVisibleItemIndex = initialReaderIndex)
+    }
+    val pagerState = remember(loadedComicId) {
+        PagerState(currentPage = initialReaderIndex) { size }
+    }
     val zoomState = rememberReaderZoomState()
     var targetIndex by remember { mutableIntStateOf(initialReaderIndex) }
     var activeDialog by remember { mutableStateOf<ReadPanelDialog?>(null) }
     var selectedCacheChapterIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var loadedComicId by comicReadViewModel.loadedComicId
+    var navigatingToSiblingChapter by remember { mutableStateOf(false) }
+    val animateMotion = motionEnabled()
+    // 从详情页横向滑入阅读器时，本地缓存数据几毫秒就会就绪；如果不等转场基本落稳就立刻隐藏系统栏、
+    // 挂载整页图片并触发高分辨率解码，会导致底层详情页重排叠加解码抢占主线程/GPU 而掉帧。
+    // 纵向切章（从下方/上方进入）或关闭动效时直接立即可用。
+    var enterTransitionSettled by remember(comicId, enterVertically, animateMotion) {
+        mutableStateOf(enterVertically || !animateMotion)
+    }
+    LaunchedEffect(comicId, enterVertically, animateMotion) {
+        if (!enterTransitionSettled) {
+            delay(NavigationMotion.ReaderEnterSettleDelayMillis)
+            enterTransitionSettled = true
+        }
+    }
     val readHistoryComicId by comicReadViewModel.readHistoryComicId
     val readChapterIds = remember(readHistory, readHistoryComicId) {
         if (readHistoryComicId > 0) {
@@ -137,17 +199,26 @@ fun ComicReadScreen(
         readableChapters.getOrNull(chapterIndex + 1)
     }
 
-    fun navigateToChapter(chapter: ComicChapter?) {
+    fun navigateToChapter(
+        chapter: ComicChapter?,
+        direction: ChapterTransitionDirection = ChapterTransitionDirection.Horizontal,
+    ) {
         if (chapter == null) return
-        val targetRoute = if (localOnly) {
-            "localComicRead/${chapter.id}"
+        val seriesId = if (localOnly) {
+            null
         } else {
-            val seriesId = comic?.seriesId?.toIntOrNull()
+            comic?.seriesId?.toIntOrNull()
                 ?.takeIf { it > 0 && it != comicId }
                 ?: historyKeyHint.takeIf { it > 0 }
                 ?: readHistoryComicId.takeIf { it > 0 && it != comicId }
-            "comicRead/${chapter.id}" + (seriesId?.let { "?historyId=$it" } ?: "")
         }
+        val targetRoute = buildChapterReadRoute(
+            chapterId = chapter.id,
+            localOnly = localOnly,
+            seriesHistoryId = seriesId,
+            direction = direction,
+        )
+        navigatingToSiblingChapter = true
         val currentDestinationId = mainNavController.currentBackStackEntry?.destination?.id
         mainNavController.navigate(targetRoute) {
             if (currentDestinationId != null) {
@@ -218,7 +289,7 @@ fun ComicReadScreen(
 
     // Metadata and pages arrive independently. Restore only once both the real history key and
     // page count exist; a callback captured before metadata loaded otherwise always restored 0.
-    LaunchedEffect(comicId, size, readHistoryComicId, loading) {
+    LaunchedEffect(comicId, size, readHistoryComicId, loading, enterTransitionSettled) {
         if (!loading && size > 0 && readHistoryComicId > 0) {
             if (loadedComicId != comicId) {
                 currentIndexState = comicReadViewModel.lastReadPageIndex(readHistoryComicId, comicId)
@@ -228,7 +299,12 @@ fun ComicReadScreen(
             targetIndex = currentIndexState.coerceIn(0, size - 1)
             comicReadViewModel.beginReading(comicId, localOnly)
             zoomState.reset()
-            comicReadViewModel.decodeIndex(targetIndex, context)
+            if (enterTransitionSettled) {
+                comicReadViewModel.decodeIndex(targetIndex, context)
+            } else {
+                // 转场期间在 IO 线程静默预热目标单页到内存缓存，落稳后直接出图，避免空白闪屏。
+                comicReadViewModel.preloadTargetPage(targetIndex)
+            }
         }
     }
 
@@ -256,9 +332,9 @@ fun ComicReadScreen(
         }
     }
 
-    // 数据加载完成后，滚动到恢复的页码
-    LaunchedEffect(size, loadedComicId) {
-        if (size > 0 && loadedComicId == comicId && targetIndex in 0 until size) {
+    // 数据加载完成且入场转场落稳后，滚动到恢复的页码
+    LaunchedEffect(size, loadedComicId, enterTransitionSettled) {
+        if (enterTransitionSettled && size > 0 && loadedComicId == comicId && targetIndex in 0 until size) {
             if (readMode == "scroll") {
                 lazyListState.scrollToItem(targetIndex)
             } else {
@@ -279,19 +355,21 @@ fun ComicReadScreen(
             }
         }
     }
-    LaunchedEffect(isShowToolbar) {
+    LaunchedEffect(isShowToolbar, enterTransitionSettled) {
         if (isShowToolbar) {
             // Show/hide BOTH system bars together: splitting them dispatches two separate
             // inset changes, which makes the underlying page relayout twice (visible jump
             // when the navigation bar/dock reappears after leaving the reader).
             controller?.show(WindowInsetsCompat.Type.systemBars())
-        } else {
+        } else if (enterTransitionSettled) {
             controller?.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
+            if (!navigatingToSiblingChapter) {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
     // Restore the system bars BEFORE the reader leaves composition: while this screen is
@@ -302,8 +380,7 @@ fun ComicReadScreen(
     // HierarchicalBackHandler is composition-owned: it registers once and removes itself on
     // dispose, so chapter jumps / comment / app-lock cannot leave a stale enabled callback
     // holding this chapter's resume state. A raw OnBackPressedCallback added in the function
-    // body was re-registered on every recomposition and never removed. It also consumes
-    // predictive-back progress so the page does not system-scale while the gesture is held.
+    // body was re-registered on every recomposition and never removed.
     HierarchicalBackHandler {
         controller?.show(WindowInsetsCompat.Type.systemBars())
         // Latch exit BEFORE popBackStack so dispose-time markReading cannot revive it.
@@ -315,13 +392,15 @@ fun ComicReadScreen(
     // sliding navigation spring never shows the previous screen through the loading state.
     // 阅读器内页启用真实高斯模糊（强度见 GlassMaterialStyle.ReaderBlurRadius，当前与全局一致），
     // 不再走 Frosted 色块。
+    val readerContainerColors = rememberReaderContainerColors()
     GlassCaptureHost(
         modifier = Modifier.fillMaxSize(),
         backdropMode = GlassBackdropMode.Blur,
         sourceContent = {
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background,
+                color = readerContainerColors.background,
+                contentColor = readerContainerColors.content,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (loading) {
@@ -329,15 +408,24 @@ fun ComicReadScreen(
                     } else if (size <= 0) {
                         Text(
                             text = comicPicState.errorMsg.orEmpty().ifBlank { "暂无可阅读图片" },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = readerContainerColors.secondaryContent,
                             modifier = Modifier.align(Alignment.Center)
                         )
+                    } else if (!enterTransitionSettled || (readHistoryComicId > 0 && loadedComicId != comicId)) {
+                        // 横向滑入转场期间与历史页恢复前保持轻量同色表面，待落稳后直接以目标页首帧挂载。
+                        Box(modifier = Modifier.fillMaxSize())
                     } else if (readMode == "scroll") {
                         ComicScrollRead(
                             lazyListState = lazyListState,
                             pagerState = pagerState,
                             targetIndex = targetIndex,
                             zoomState = zoomState,
+                            hasPreviousChapter = previousChapter != null,
+                            previousChapterTitle = previousChapter?.name,
+                            onEnterPreviousChapter = { navigateToChapter(previousChapter, ChapterTransitionDirection.FromTop) },
+                            hasNextChapter = nextChapter != null,
+                            nextChapterTitle = nextChapter?.name,
+                            onEnterNextChapter = { navigateToChapter(nextChapter, ChapterTransitionDirection.FromBottom) },
                             onUpdateSliderValue = { updateIndexFromReader(it) }
                         )
                     } else {
@@ -347,6 +435,12 @@ fun ComicReadScreen(
                             targetIndex = targetIndex,
                             zoomState = zoomState,
                             tapOnly = readMode == "tap",
+                            hasPreviousChapter = previousChapter != null,
+                            previousChapterTitle = previousChapter?.name,
+                            onEnterPreviousChapter = { navigateToChapter(previousChapter, ChapterTransitionDirection.FromTop) },
+                            hasNextChapter = nextChapter != null,
+                            nextChapterTitle = nextChapter?.name,
+                            onEnterNextChapter = { navigateToChapter(nextChapter, ChapterTransitionDirection.FromBottom) },
                             onUpdateSliderValue = { updateIndexFromReader(it) }
                         )
                     }
@@ -356,6 +450,8 @@ fun ComicReadScreen(
         overlayContent = {
             if (!loading && size > 0) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val sideBarMs = if (motionEnabled()) 200 else 0
+                    val bottomBarMs = if (motionEnabled()) 220 else 0
                     AnimatedVisibility(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
@@ -363,15 +459,15 @@ fun ComicReadScreen(
                         visible = isShowToolbar,
                         enter = slideInHorizontally(
                             initialOffsetX = { fullWidth -> -fullWidth },
-                            animationSpec = tween(durationMillis = 250)
+                            animationSpec = tween(durationMillis = sideBarMs)
                         ),
                         exit = slideOutHorizontally(
                             targetOffsetX = { fullWidth -> -fullWidth },
-                            animationSpec = tween(durationMillis = 250)
+                            animationSpec = tween(durationMillis = sideBarMs)
                         )
                     ) {
                         val glassAlpha by transition.animateFloat(
-                            transitionSpec = { tween(durationMillis = 250) },
+                            transitionSpec = { tween(durationMillis = sideBarMs) },
                             label = "readerSideBarGlassAlpha",
                         ) { state ->
                             if (state == EnterExitState.Visible) 1f else 0f
@@ -392,6 +488,13 @@ fun ComicReadScreen(
                                             comicReadViewModel.collect(currentComic.id)
                                         }
                                     }
+                                }
+                            },
+                            onChooseFavoriteFolder = {
+                                if (authState == SessionReadiness.Unauthenticated) {
+                                    mainNavController.navigate("login")
+                                } else {
+                                    comic?.let { comicReadViewModel.openFavoriteFolderPicker(it.id) }
                                 }
                             },
                             onCache = {
@@ -421,15 +524,15 @@ fun ComicReadScreen(
                         visible = isShowToolbar,
                         enter = slideInVertically(
                             initialOffsetY = { fullHeight -> fullHeight },
-                            animationSpec = tween(durationMillis = 300)
+                            animationSpec = tween(durationMillis = bottomBarMs)
                         ),
                         exit = slideOutVertically(
                             targetOffsetY = { fullHeight -> fullHeight },
-                            animationSpec = tween(durationMillis = 300)
+                            animationSpec = tween(durationMillis = bottomBarMs)
                         )
                     ) {
                         val glassAlpha by transition.animateFloat(
-                            transitionSpec = { tween(durationMillis = 300) },
+                            transitionSpec = { tween(durationMillis = bottomBarMs) },
                             label = "readerBottomControlsGlassAlpha",
                         ) { state ->
                             if (state == EnterExitState.Visible) 1f else 0f
@@ -451,6 +554,19 @@ fun ComicReadScreen(
             }
             // 阅读器统一使用渐变磨砂，避免对漫画大图重复捕获并执行 RenderEffect。
             // 面板仍须留在 overlayContent 内，共享宿主的材质、定位和主题更新。
+            if (picker != null && comic != null) {
+                FavoriteFolderDialog(
+                    folders = picker.folders,
+                    moving = comic.isCollect,
+                    isLoading = picker.isLoading,
+                    isSubmitting = picker.isSubmitting,
+                    errorMessage = picker.errorMessage,
+                    onChoose = { comicReadViewModel.collectToFolder(picker.comicId, it) },
+                    onRetry = { comicReadViewModel.openFavoriteFolderPicker(picker.comicId) },
+                    onDismiss = { comicReadViewModel.dismissFavoriteFolderPicker(picker.comicId) },
+                    reader = true,
+                )
+            }
             when (activeDialog) {
                 ReadPanelDialog.Cache -> {
                     val currentComic = comic
@@ -539,7 +655,8 @@ private fun ChapterCachePickerDialog(
         visible = true,
         onDismissRequest = onDismiss,
         surfaceId = "chapter-cache-picker-glass",
-        modifier = Modifier.widthIn(max = 420.dp),
+        reserveTopBarClearance = false,
+        modifier = if (com.par9uet.jm.ui.models.LocalTabletLayoutEnabled.current) Modifier else Modifier.widthIn(max = 420.dp),
         style = GlassSurfaceStyle.reader(cornerRadius = 24.dp),
     ) {
         Column(
@@ -633,6 +750,7 @@ private fun ReadSideBar(
     chapterEnabled: Boolean,
     surfaceAlpha: Float = 1f,
     onToggleCollect: () -> Unit,
+    onChooseFavoriteFolder: () -> Unit,
     onCache: () -> Unit,
     onChapterJump: () -> Unit,
 ) {
@@ -655,6 +773,8 @@ private fun ReadSideBar(
                 enabled = !localOnly && comic != null,
                 tint = if (comic?.isCollect == true) MaterialTheme.colorScheme.tertiary else null,
                 onClick = onToggleCollect,
+                onLongClick = onChooseFavoriteFolder,
+                onLongClickLabel = if (comic?.isCollect == true) "移动到收藏夹" else "选择收藏夹",
                 pulseOnClick = true,
             )
             ReadSideBarAction(
@@ -681,6 +801,8 @@ private fun ReadSideBarAction(
     tint: androidx.compose.ui.graphics.Color? = null,
     pulseOnClick: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val pulse = rememberFavoritePulse()
     val contentColor = when {
@@ -691,10 +813,16 @@ private fun ReadSideBarAction(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = {
-                if (pulseOnClick) pulse.trigger()
-                onClick()
-            })
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = {
+                    if (pulseOnClick) pulse.trigger()
+                    onClick()
+                },
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+            )
             .padding(vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -737,7 +865,8 @@ private fun ChapterPickerDialog(
         visible = true,
         onDismissRequest = onDismiss,
         surfaceId = "chapter-picker-glass",
-        modifier = Modifier.widthIn(max = 420.dp),
+        reserveTopBarClearance = false,
+        modifier = if (com.par9uet.jm.ui.models.LocalTabletLayoutEnabled.current) Modifier else Modifier.widthIn(max = 420.dp),
         style = GlassSurfaceStyle.reader(cornerRadius = 24.dp),
     ) {
         Column(

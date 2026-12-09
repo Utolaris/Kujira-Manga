@@ -4,7 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
+import androidx.paging.PagingSource
+import androidx.paging.PagingState
 import androidx.paging.cachedIn
+import com.par9uet.jm.data.models.Comic
+import java.util.concurrent.atomic.AtomicInteger
 import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.favorites.model.FavoriteLocalQuery
 import com.par9uet.jm.favorites.model.FavoriteSession
@@ -23,6 +27,7 @@ import com.par9uet.jm.favorites.sync.FavoriteVisibilityPolicy
 import com.par9uet.jm.favorites.usecase.CreateFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DeleteFavoriteFolder
 import com.par9uet.jm.favorites.usecase.DownloadSelectedFavorites
+import com.par9uet.jm.favorites.usecase.LoadFavoriteFolderChoices
 import com.par9uet.jm.favorites.usecase.MoveFavorites
 import com.par9uet.jm.favorites.usecase.RenameFavoriteFolder
 import com.par9uet.jm.favorites.usecase.UncollectFavorites
@@ -74,6 +79,7 @@ class FavoritesViewModel(
     private val localFavoriteOperationGate: LocalFavoriteOperationGate,
     private val listPositionMemory: com.par9uet.jm.ui.models.ListPositionMemory,
     private val pendingChanges: PendingFavoriteChanges,
+    private val loadFavoriteFolderChoices: LoadFavoriteFolderChoices,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(FavoritesUiState())
     val uiState = _uiState.asStateFlow()
@@ -219,20 +225,24 @@ class FavoritesViewModel(
             folderId = folderId,
         )
     }.flatMapLatest { key ->
+        val refreshLoadSizeHint = AtomicInteger(0)
         Pager(
             // The grid renders real cards only. Room's counted null placeholders would have
             // no card height, then grow during the fling as each local page arrives.
             // 48 initial items cover a full 6-column viewport in one local SQLite query.
             config = PagingConfig(pageSize = 36, prefetchDistance = 18, initialLoadSize = 48, enablePlaceholders = false),
             pagingSourceFactory = {
-                localQuery.pagingSource(
-                    accountId = key.accountId,
-                    blockedTagList = key.blockedTagList,
-                    searchText = key.filter.searchText,
-                    selectedTags = key.filter.selectedTags,
-                    selectedAuthors = key.filter.selectedAuthors,
-                    folderId = key.folderId,
-                    tagLogic = key.filter.tagLogic,
+                ScrollPreservingPagingSource(
+                    delegate = localQuery.pagingSource(
+                        accountId = key.accountId,
+                        blockedTagList = key.blockedTagList,
+                        searchText = key.filter.searchText,
+                        selectedTags = key.filter.selectedTags,
+                        selectedAuthors = key.filter.selectedAuthors,
+                        folderId = key.folderId,
+                        tagLogic = key.filter.tagLogic,
+                    ),
+                    refreshLoadSizeHint = refreshLoadSizeHint,
                 )
             },
         ).flow.cachedIn(viewModelScope)
@@ -486,9 +496,12 @@ class FavoritesViewModel(
             when (val result = createFavoriteFolder(sessionSnapshot, trimmedName)) {
                 is NetWorkResult.Error -> toastManager.showAsync(result.message)
                 is NetWorkResult.Success -> {
-                    requestAutomaticSync()
-                    toastManager.showAsync("创建成功")
-                    showFolderManagement()
+                    val refreshed = loadFavoriteFolderChoices.refresh(sessionSnapshot)
+                    if (!favoriteSession.isCurrent(sessionSnapshot)) return@launch
+                    val visible = refreshed is NetWorkResult.Success && trimmedName in refreshed.data.values
+                    toastManager.showAsync(
+                        if (visible) "创建成功" else "收藏夹已创建，列表暂未更新；请关闭弹窗后下拉刷新",
+                    )
                 }
             }
         }
@@ -576,5 +589,51 @@ class FavoritesViewModel(
         if (!localMode.isLocalMode) return true
         toastManager.showAsync(com.par9uet.jm.core.model.LOCAL_MODE_UNAVAILABLE_MESSAGE)
         return false
+    }
+}
+
+private const val MAX_PRESERVED_REFRESH_LOAD_SIZE = 1_000
+
+/**
+ * Room 失效重建 PagingSource 时，Paging 3 在 `enablePlaceholders = false` 且 `getRefreshKey = null`
+ * 下默认只重拉首屏 48 条；若用户已向下滚动超过 48 条，列表会瞬间收缩并把视口强制对齐。
+ * 这里在 `getRefreshKey` 中记录当前视口锚点深度，下一次 `Refresh(key = null)` 一次性加载到
+ * 覆盖原视口的条数，避免同步完成时网格回跳或强制对齐。
+ */
+private class ScrollPreservingPagingSource(
+    private val delegate: PagingSource<Int, Comic>,
+    private val refreshLoadSizeHint: AtomicInteger,
+) : PagingSource<Int, Comic>() {
+    init {
+        delegate.registerInvalidatedCallback { invalidate() }
+    }
+
+    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
+        val effectiveParams: LoadParams<Int> = if (params is LoadParams.Refresh && params.key == null) {
+            val hinted = refreshLoadSizeHint.getAndSet(0)
+            if (hinted > params.loadSize) {
+                LoadParams.Refresh<Int>(
+                    key = null,
+                    loadSize = hinted,
+                    placeholdersEnabled = params.placeholdersEnabled,
+                )
+            } else {
+                params
+            }
+        } else {
+            params
+        }
+        return delegate.load(effectiveParams)
+    }
+
+    override fun getRefreshKey(state: PagingState<Int, Comic>): Int? {
+        val anchor = state.anchorPosition
+        if (anchor != null) {
+            val needed = (anchor + state.config.pageSize)
+                .coerceAtLeast(state.config.initialLoadSize)
+                .coerceAtMost(MAX_PRESERVED_REFRESH_LOAD_SIZE)
+            refreshLoadSizeHint.set(needed)
+        }
+        return delegate.getRefreshKey(state)
     }
 }

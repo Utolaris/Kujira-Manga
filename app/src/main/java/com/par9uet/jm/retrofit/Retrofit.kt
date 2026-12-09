@@ -34,7 +34,7 @@ class Retrofit(
     // OkHttp's Dns interface keeps this layer free of the network package; the
     // composition root supplies the app-wide DoH resolver.
     dns: Dns,
-    connectionPool: ConnectionPool = ConnectionPool(5, 5, TimeUnit.MINUTES),
+    connectionPool: ConnectionPool = ConnectionPool(5, 60, TimeUnit.SECONDS),
     httpCache: Cache? = null,
 ) : ActiveSessionCookieStore {
     internal val okHttpClient by lazy {
@@ -43,10 +43,10 @@ class Retrofit(
                 dns = dns,
                 connectionPool = connectionPool,
                 cache = httpCache,
-                connectSeconds = 10,
-                readSeconds = 15,
-                writeSeconds = 15,
-                callSeconds = 20,
+                connectSeconds = 8,
+                readSeconds = 12,
+                writeSeconds = 12,
+                callSeconds = 25,
             )
             .addInterceptor(toastInterceptor)
             .addInterceptor(baseUrlInterceptor)
