@@ -4,9 +4,13 @@ import com.par9uet.jm.database.model.DownloadComic
 import com.par9uet.jm.database.model.DownloadStatus
 
 internal const val DOWNLOAD_MAX_ATTEMPTS = 6
+internal const val QUEUE_CHAPTER_MAX_ATTEMPTS = 3
 
 internal fun shouldRetryDownload(runAttemptCount: Int): Boolean =
     runAttemptCount < DOWNLOAD_MAX_ATTEMPTS - 1
+
+internal fun shouldDeferFailedChapter(failureCount: Int): Boolean =
+    failureCount < QUEUE_CHAPTER_MAX_ATTEMPTS
 
 internal fun advancedDownloadProgress(current: Float, next: Float): Float =
     maxOf(current, next.coerceIn(0f, 1f))

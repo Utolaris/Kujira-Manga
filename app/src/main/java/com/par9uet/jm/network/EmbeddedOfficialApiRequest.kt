@@ -26,3 +26,16 @@ internal fun Request.withOfficialApiRequest(apiDomains: Collection<String>): Req
     }
     return builder.build()
 }
+
+/**
+ * Official v2.1.14 excludes "線路5" (`*.me` utc mirror) from automatic route selection.
+ * Falls back to the original list only if filtering would leave the pool empty.
+ */
+internal fun filterOfficialApiDomains(domains: Collection<String>): List<String> {
+    val distinct = domains.filter { it.isNotBlank() }.distinct()
+    val filtered = distinct.filterNot { host ->
+        val normalized = host.lowercase()
+        normalized.endsWith(".me") && normalized.contains("utc")
+    }
+    return filtered.ifEmpty { distinct }
+}

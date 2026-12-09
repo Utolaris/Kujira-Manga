@@ -143,6 +143,13 @@ internal class EmbeddedDomainPinning(
 
     fun pinnedDomainOrNull(): String? = synchronized(lock) { pinnedDomain }
 
+    fun trustedDomains(): Set<String> = synchronized(lock) {
+        buildSet {
+            addAll(candidatePool)
+            pinnedDomain?.let(::add)
+        }
+    }
+
     private suspend fun awaitInitialized(): Boolean {
         val deadline = System.currentTimeMillis() + readyTimeoutMs
         while (!domainManager.isInitialized()) {

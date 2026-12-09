@@ -243,9 +243,8 @@ Retrofit 子包引用根包的签名常量、解密函数；UI 子包互相引�
    `worker/WorkManagerCacheMigrationScheduler`——`CachePathViewModel` 因此既不 import `worker.*`
    也不 import `androidx.work.`。同名任务的历史记录不保证顺序，
    所以状态只从「未结束的那条」或「入队时记下的任务 id」认领，**认不出就不显示结果**。
-8. 下载业务经 `download/DownloadWorkScheduler` 端口提交，不直接构造 Worker；
-   实现以 **comicId 为粒度** `enqueueUniqueWork(..., KEEP, ...)`。
-   `DownloadComicWorker`（26 行）只解析参数并调 `DownloadComicCoordinator`。
+8. 下载业务经 `download/DownloadWorkScheduler` 端口提交，由唯一 WorkManager 队列串行消费待下载章节。
+   `DownloadComicWorker` 将任务交给 `DownloadComicCoordinator`，并保留旧版按章节调度任务的兼容入口。
 9. `ui/components` / `ui/theme` 的封面 loader、resolver、Toast 与外观偏好仍以 `getKoin()`
    默认参数兜底：单例由组合根提供，组件不 import 领域实现；去掉默认值会让独立组合与
    预览必须手工注入。新增组件默认值前先确认它不引入 L3/L4 领域 import。
@@ -729,6 +728,8 @@ Reader 的 L3 不得依赖 UI 或 Worker，L4 不得反向依赖 L3。磁盘缓�
   `LanguageAwareJmApiClient` 在切换语言时等待在途详情/章节请求结束后清理 SDK 缓存，
   同语言请求继续并行，同步调用期间固定请求语言；客户端与登录会话继续复用。
   既有本地收藏与历史文字仍在联网刷新时更新。
+- **章节页表回退**：内置 API 的主备请求竞速。取消直接传到落败线路的 HTTP 请求，
+  备用结果不等待同步 SDK 退出。
 - **分页协议字段严格解析**：`total` / 非空 `redirect_aid` 非数字时 mapper 直接失败（`toInt()`），
   不降级成 `0`/`null`——那会把协议畸形伪装成「只有一页 / 不重定向」。
   `redirect_aid` 为 null/blank 表示未命中。由 `ResponseMappersTest` 钉住。
@@ -747,7 +748,9 @@ Reader 的 L3 不得依赖 UI 或 Worker，L4 不得反向依赖 L3。磁盘缓�
    `BackupSectionResult`（Success / Missing / Corrupted）区分，**禁止把损坏降成空集合**。
    缓存段的 ID、章节顺序严格检查整数格式和范围，名字/作者/标签只接受字符串，
    畸形输入返回 Corrupted，不能从 UI 回调抛转换异常。
-3. **下载组提交串行**（`download/molecule/DownloadContentOperations`）：
+3. **下载状态**：暂停或删除等待章节协程及其重试状态写入停止后再落库；
+   完成提示只统计本轮成功或最终失败的章节。
+   **下载组提交串行**（`download/molecule/DownloadContentOperations`）：
    同组 `complete()` 的「读快照 → 写索引 → DB 提交」用进程级组 Mutex 包住；只锁 `writeConfig` 不够。
    普通文件配置走临时文件 + `ATOMIC_MOVE`。
 4. **OkHttpClient 构造清单**（`di/AppModule`）：应用自有客户端必须入册并设置 `DohManager` DNS；

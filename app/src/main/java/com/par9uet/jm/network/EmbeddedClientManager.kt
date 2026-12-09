@@ -14,20 +14,30 @@ import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
 import io.github.jukomu.jmcomic.core.net.provider.DomainProbe
+import java.io.IOException
+import java.time.Duration
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cookie
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
-import java.io.IOException
-import java.time.Duration
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import okhttp3.Response
 
 /**
  * 共享内置 API 客户端管理器。
@@ -82,6 +92,8 @@ class EmbeddedClientManager(
     private data class SharedClient(
         val client: JmApiClient,
         val contentClient: LanguageAwareJmApiClient,
+        val domainManager: io.github.jukomu.jmcomic.core.net.provider.JmDomainManager,
+        val domainPinning: EmbeddedDomainPinning?,
         val loginBusinessCode: ThreadLocal<Int?>,
         val clientSessionGeneration: Long,
     )
@@ -92,6 +104,7 @@ class EmbeddedClientManager(
     @Volatile
     private var activeApiHost: String? = null
     private val sharedSessionGeneration = AtomicLong(0L)
+    private val contentRoutingState = SessionBoundContentRoutingState { sharedSessionGeneration.get() }
 
     /** `/login` 尝试的滑动窗口时间戳，仅供 [recordLoginAttempt] 的密度观测，不参与业务判断。 */
     private val loginAttemptTimestamps = ArrayDeque<Long>()
@@ -119,19 +132,102 @@ class EmbeddedClientManager(
 
     fun getPhoto(id: String) = getSharedClient().contentClient.getPhoto(id)
 
+    internal fun currentSessionGeneration(): Long = sharedSessionGeneration.get()
+
+    internal fun currentLanguage(): String? = EmbeddedRequestLanguageScope.current(languageProvider)
+
+    internal fun hasPreferredAlternateContentHost(): Boolean {
+        val currentHost = activeApiHost ?: sharedClient?.domainPinning?.pinnedDomainOrNull()
+        return contentRoutingState.hasPreferredFor(currentHost)
+    }
+
+    /**
+     * 当当前固定节点对 `/chapter` 与 `/comic_read` 返回 HTTP 200 但 `images: []`（或请求失败）时，
+     * 使用共享 DoH 无 cookie 客户端在其余候选官方节点上直连 `/comic_read`，不影响已登录会话域名亲和性。
+     *
+     * - 绑定请求发起时的会话代次，登出/切号后的迟到响应不会污染新会话选路；
+     * - 通过 [excludedHosts] 保证同一章节加载周期内每个备用节点最多尝试一次；
+     * - 通过 [totalBudgetMs] 限制总等待时长，并在每次尝试前及网络调用中透传协程取消。
+     */
+    internal suspend fun fetchComicReadFromAlternateDomains(
+        id: String,
+        markCurrentHostBroken: Boolean = true,
+        excludedHosts: MutableSet<String> = mutableSetOf(),
+        maxHosts: Int = Int.MAX_VALUE,
+        totalBudgetMs: Long = CONTENT_FALLBACK_TOTAL_BUDGET_MS,
+    ): EmbeddedComicReadPageList? {
+        currentCoroutineContext().ensureActive()
+        if (totalBudgetMs <= 0L || maxHosts <= 0) return null
+        val requestGeneration = sharedSessionGeneration.get()
+        val shared = getSharedClient()
+        val currentHost = activeApiHost ?: shared.domainPinning?.pinnedDomainOrNull()
+        val candidates = buildSet {
+            shared.domainPinning?.trustedDomains()?.let(::addAll)
+            addAll(shared.domainManager.domains)
+            addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
+        }
+        val orderedHosts = orderAlternateContentDomains(
+            candidates = candidates,
+            failedHost = currentHost,
+            preferredHost = contentRoutingState.preferredHostOrNull(),
+            excludedHosts = excludedHosts,
+        ).take(maxHosts)
+        val language = EmbeddedRequestLanguageScope.current(languageProvider)
+        val userAgent = userAgentProvider.userAgent() ?: DeviceWebViewUserAgent.currentOrChromeFallback()
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalBudgetMs)
+        for (host in orderedHosts) {
+            currentCoroutineContext().ensureActive()
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+            if (remainingMs <= 0L) break
+            excludedHosts.add(host)
+            val attemptTimeoutMs = minOf(CONTENT_FALLBACK_CALL_TIMEOUT_MS, remainingMs)
+            val result = try {
+                fetchComicReadFromHost(
+                    client = contentFallbackClient,
+                    host = host,
+                    id = id,
+                    language = language,
+                    userAgent = userAgent,
+                    callTimeoutMs = attemptTimeoutMs,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                logError("EmbeddedContent", "备用节点 $host 获取漫画 $id 图片列表失败：${error.message}")
+                null
+            }
+            if (result != null && result.images.isNotEmpty()) {
+                val brokenHost = currentHost?.takeIf { markCurrentHostBroken && it.isNotBlank() }
+                contentRoutingState.publishIfCurrent(
+                    expectedGeneration = requestGeneration,
+                    preferredHost = host,
+                    brokenHost = brokenHost,
+                )
+                log(
+                    "EmbeddedContent",
+                    "漫画 $id 图片列表已通过备用节点 $host 获取（共 ${result.images.size} 页，原节点=$currentHost）",
+                )
+                return result
+            }
+        }
+        return null
+    }
+
     private fun getSharedClient(): SharedClient {
         return sharedClient ?: synchronized(this) {
             sharedClient ?: run {
                 val sessionGeneration = sharedSessionGeneration.get()
                 val loginBusinessCode = ThreadLocal<Int?>()
-                val client = createClient(
+                val created = createClient(
                     persistCookies = true,
                     loginBusinessCode = loginBusinessCode,
                     clientSessionGeneration = sessionGeneration,
                 )
                 SharedClient(
-                    client = client.client,
-                    contentClient = client,
+                    client = created.contentClient.client,
+                    contentClient = created.contentClient,
+                    domainManager = created.domainManager,
+                    domainPinning = created.domainPinning,
                     loginBusinessCode = loginBusinessCode,
                     clientSessionGeneration = sessionGeneration,
                 ).also { sharedClient = it }
@@ -161,7 +257,7 @@ class EmbeddedClientManager(
             loginJwtToken = loginJwtToken,
             clientSessionGeneration = null,
             loginHost = loginHost,
-        ).client
+        ).contentClient.client
         val attempt = recordLoginAttempt(origin)
         return try {
             // Preserve backend affinity without sharing the active authentication token.
@@ -294,6 +390,7 @@ class EmbeddedClientManager(
         val staleClient = synchronized(this) {
             sharedSessionGeneration.incrementAndGet()
             activeApiHost = null
+            contentRoutingState.clear()
             sharedClient?.also { sharedClient = null }
         }
         staleClient?.client?.setCookies(emptyList())
@@ -316,6 +413,17 @@ class EmbeddedClientManager(
             .build()
     }
 
+    /** 跨节点读取漫画内容用的无 cookie 客户端，派生自共享 DoH 基座。 */
+    private val contentFallbackClient: OkHttpClient by lazy {
+        baseHttpClient.newBuilder()
+            // 禁用 HTTP/2 跨域名连接合并（Connection Coalescing），避免同 Cloudflare IP 多域名触发 421 Misdirected Request。
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(CONTENT_FALLBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val domainProbe = DomainProbe { domain ->
         runCatching {
             val request = Request.Builder().url("https://$domain/").head().build()
@@ -323,13 +431,19 @@ class EmbeddedClientManager(
         }.getOrDefault(false)
     }
 
+    private data class CreatedClient(
+        val contentClient: LanguageAwareJmApiClient,
+        val domainManager: io.github.jukomu.jmcomic.core.net.provider.JmDomainManager,
+        val domainPinning: EmbeddedDomainPinning?,
+    )
+
     private fun createClient(
         persistCookies: Boolean,
         loginBusinessCode: ThreadLocal<Int?>,
         loginJwtToken: ThreadLocal<String?>? = null,
         clientSessionGeneration: Long?,
         loginHost: String? = null,
-    ): LanguageAwareJmApiClient {
+    ): CreatedClient {
         val config = JmConfiguration.Builder()
             .clientType(ClientType.API)
             .executor(clientExecutor)
@@ -363,6 +477,7 @@ class EmbeddedClientManager(
         // library's own domain manager, session generation, cookies and AVS handling intact.
         val clientWithCookieInjection = context.client.newBuilder()
             .dns(dohManager)
+            .addInterceptor(EmbeddedRequestControlScope)
             .addInterceptor { chain ->
                 // SDK 补不上的应用层差异：
                 // 1. 官方 app 的 fetchGet 恒补 lang，SDK 只在少数方法发；
@@ -464,7 +579,11 @@ class EmbeddedClientManager(
             restoreSessionIntoClient(jmClient)
         }
 
-        return LanguageAwareJmApiClient(jmClient, config.cachePool, languageProvider)
+        return CreatedClient(
+            contentClient = LanguageAwareJmApiClient(jmClient, config.cachePool, languageProvider),
+            domainManager = domainManager,
+            domainPinning = domainPinning,
+        )
     }
 
     /**
@@ -561,13 +680,147 @@ class EmbeddedClientManager(
         }
     }
 
-    private companion object {
+    internal companion object {
         private const val LOGIN_RESPONSE_PEEK_BYTES = 256L * 1024L
         private const val DOMAIN_PROBE_TIMEOUT_SECONDS = 3L
         private const val DOMAIN_PROBE_CALL_TIMEOUT_SECONDS = 4L
 
+        private const val CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS = 6L
+        private const val CONTENT_FALLBACK_READ_TIMEOUT_SECONDS = 8L
+        private const val CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS = 10L
+        private const val CONTENT_FALLBACK_CALL_TIMEOUT_MS = CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS * 1_000L
+        internal const val CONTENT_FALLBACK_TOTAL_BUDGET_MS = 22_000L
+
+        /** 官方线路兜底池，防止冷启动尚未完成域名拉取时缺少备用节点。 */
+        private val FALLBACK_OFFICIAL_CONTENT_DOMAINS = listOf(
+            "www.cdnutc.club",
+            "www.cdngwc.net",
+            "www.cdngwc.club",
+            "www.cdnbtd.cc",
+            "www.cdnutc.cc",
+        )
+
         /** Diagnostic window only; recovery uses its own 30s–300s cooldown. */
         private const val LOGIN_ATTEMPT_WINDOW_MS = 300_000L
         private const val LOGIN_ATTEMPT_BURST_THRESHOLD = 3
+    }
+}
+
+/**
+ * 会话代次守卫的内容选路状态：将 `preferredHost` 与 `brokenHost` 原子打包，
+ * 避免登出/切号后旧会话的迟到响应污染新会话，或两字段半更新。
+ */
+internal class SessionBoundContentRoutingState(
+    private val currentGeneration: () -> Long,
+) {
+    internal data class Snapshot(
+        val generation: Long,
+        val preferredHost: String,
+        val brokenHost: String?,
+    )
+
+    @Volatile
+    private var state: Snapshot? = null
+
+    fun preferredHostOrNull(): String? {
+        val current = state ?: return null
+        return current.preferredHost.takeIf { current.generation == currentGeneration() }
+    }
+
+    fun hasPreferredFor(currentHost: String?): Boolean {
+        if (currentHost.isNullOrBlank()) return false
+        val current = state ?: return false
+        return current.generation == currentGeneration() &&
+            current.brokenHost != null &&
+            current.brokenHost.equals(currentHost, ignoreCase = true)
+    }
+
+    @Synchronized
+    fun publishIfCurrent(
+        expectedGeneration: Long,
+        preferredHost: String,
+        brokenHost: String?,
+    ): Boolean {
+        if (currentGeneration() != expectedGeneration) return false
+        val effectiveBrokenHost = brokenHost
+            ?: state?.takeIf { it.generation == expectedGeneration }?.brokenHost
+        state = Snapshot(
+            generation = expectedGeneration,
+            preferredHost = preferredHost,
+            brokenHost = effectiveBrokenHost,
+        )
+        return true
+    }
+
+    @Synchronized
+    fun clear() {
+        state = null
+    }
+}
+
+/** 同步 SDK 读请求的可取消与截止时间上下文：用于对冲/超时取消时立即中断底层 OkHttp Call 并停止重试。 */
+private class EmbeddedRequestCancelHandle {
+    private val activeCall = AtomicReference<okhttp3.Call?>(null)
+    private val cancelled = AtomicBoolean(false)
+
+    fun isCancelled(): Boolean = cancelled.get()
+
+    fun bindCall(call: okhttp3.Call) {
+        activeCall.set(call)
+        if (cancelled.get()) {
+            runCatching { call.cancel() }
+        }
+    }
+
+    fun cancel() {
+        cancelled.set(true)
+        activeCall.get()?.let { runCatching { it.cancel() } }
+    }
+}
+
+internal object EmbeddedRequestControlScope : Interceptor {
+    private data class Control(
+        val cancelHandle: EmbeddedRequestCancelHandle,
+        val deadlineNanos: Long,
+    )
+
+    private val current = ThreadLocal<Control?>()
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        if (isStopped()) throw IOException("Canceled")
+        // Keep the call bound until the SDK finishes consuming the body, not just the headers.
+        current.get()?.cancelHandle?.bindCall(chain.call())
+        return chain.proceed(chain.request())
+    }
+
+    fun isStopped(): Boolean {
+        val control = current.get() ?: return false
+        return control.cancelHandle.isCancelled() || System.nanoTime() - control.deadlineNanos >= 0
+    }
+
+    /** Cancel the active call without making the race wait for blocking SDK or DNS code. */
+    suspend fun <T> execute(budgetMs: Long, block: () -> T): T? = withTimeoutOrNull(budgetMs) {
+        val control = Control(
+            cancelHandle = EmbeddedRequestCancelHandle(),
+            deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs),
+        )
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { control.cancelHandle.cancel() }
+            Dispatchers.IO.asExecutor().execute {
+                if (continuation.isActive) {
+                    continuation.resumeWith(runCatching { withControl(control, block) })
+                }
+            }
+        }
+    }
+
+    private fun <T> withControl(control: Control, block: () -> T): T {
+        val previous = current.get()
+        current.set(control)
+        return try {
+            block()
+        } finally {
+            if (previous == null) current.remove() else current.set(previous)
+        }
     }
 }

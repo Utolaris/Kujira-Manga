@@ -23,6 +23,7 @@ const val APP_UPDATE_NOTIFICATION_ID = 10_001
 const val APP_UPDATE_PENDING_INTENT_REQUEST_CODE = 10_101
 const val EXTRA_NAVIGATE_ROUTE = "navigate_route"
 const val NAVIGATE_ROUTE_CHECK_UPDATE = "checkUpdate"
+const val NAVIGATE_ROUTE_DOWNLOAD = "download"
 
 fun ensureAppNotificationChannels(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
@@ -97,20 +98,58 @@ fun showProgressNotification(
     notificationId: Int,
     title: String,
     text: String,
-    progressPercent: Int
+    progressPercent: Int,
+    navigateRoute: String? = null,
 ) {
     if (!canPostNotification(context)) return
-    val notification = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
+    val notification = buildProgressNotification(
+        context = context,
+        notificationId = notificationId,
+        title = title,
+        text = text,
+        progressPercent = progressPercent,
+        indeterminate = false,
+        navigateRoute = navigateRoute,
+    )
+    runCatching {
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+    }
+}
+
+fun buildProgressNotification(
+    context: Context,
+    notificationId: Int,
+    title: String,
+    text: String,
+    progressPercent: Int,
+    indeterminate: Boolean = false,
+    navigateRoute: String? = null,
+): Notification {
+    val builder = NotificationCompat.Builder(context, DOWNLOAD_NOTIFICATION_CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_download_notification)
         .setContentTitle(title)
         .setContentText(text)
         .setOnlyAlertOnce(true)
         .setOngoing(true)
-        .setProgress(100, progressPercent.coerceIn(0, 100), false)
-        .build()
-    runCatching {
-        NotificationManagerCompat.from(context).notify(notificationId, notification)
+        .setProgress(
+            if (indeterminate) 0 else 100,
+            if (indeterminate) 0 else progressPercent.coerceIn(0, 100),
+            indeterminate,
+        )
+    if (!navigateRoute.isNullOrBlank()) {
+        val intent = launcherActivityIntent(context).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_NAVIGATE_ROUTE, navigateRoute)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        builder.setContentIntent(pendingIntent)
     }
+    return builder.build()
 }
 
 fun cancelProgressNotification(context: Context, notificationId: Int) {
@@ -122,6 +161,26 @@ fun cancelProgressNotification(context: Context, notificationId: Int) {
 const val CACHE_MIGRATION_NOTIFICATION_ID = 19_940
 const val LOCAL_MODE_SYNC_NOTIFICATION_ID = 19_941
 const val LOCAL_MODE_SYNC_RESULT_NOTIFICATION_ID = 19_942
+const val COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID = 19_943
+
+fun comicDownloadForegroundNotification(
+    context: Context,
+    title: String = "正在缓存漫画",
+    text: String = "后台下载中...",
+    progressPercent: Int = 0,
+    indeterminate: Boolean = true,
+): Notification {
+    ensureAppNotificationChannels(context)
+    return buildProgressNotification(
+        context = context,
+        notificationId = COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID,
+        title = title,
+        text = text,
+        progressPercent = progressPercent,
+        indeterminate = indeterminate,
+        navigateRoute = NAVIGATE_ROUTE_DOWNLOAD,
+    )
+}
 
 fun localModeSyncNotification(context: Context, stage: String): Notification {
     ensureAppNotificationChannels(context)

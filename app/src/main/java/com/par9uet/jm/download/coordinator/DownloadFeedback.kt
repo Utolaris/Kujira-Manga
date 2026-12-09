@@ -3,8 +3,9 @@ package com.par9uet.jm.download.coordinator
 import android.content.Context
 import com.par9uet.jm.database.model.DownloadComic
 import com.par9uet.jm.storage.CacheNotificationPreferences
-import com.par9uet.jm.utils.COMIC_CACHE_NOTIFICATION_ID_BASE
+import com.par9uet.jm.utils.COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID
 import com.par9uet.jm.utils.DownloadSpeedTracker
+import com.par9uet.jm.utils.NAVIGATE_ROUTE_DOWNLOAD
 import com.par9uet.jm.utils.cancelProgressNotification
 import com.par9uet.jm.utils.showProgressNotification
 
@@ -24,16 +25,23 @@ class DeviceDownloadFeedback(
     override fun start(groupId: Int) = DownloadSpeedTracker.startTracking(groupId)
     override fun stop(groupId: Int) = DownloadSpeedTracker.stopTracking(groupId)
     override fun cancel(groupId: Int) =
-        cancelProgressNotification(appContext, COMIC_CACHE_NOTIFICATION_ID_BASE + groupId)
+        cancelProgressNotification(appContext, COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID)
 
     override fun report(batchId: String, batchTotal: Int, comicId: Int, success: Boolean) =
         downloadToastAggregator.report(batchId, batchTotal, comicId, success)
 
     override fun showProgress(downloadTask: DownloadComic, progress: Float) {
-        val groupId = downloadTask.groupId.takeIf { it != 0 } ?: downloadTask.id
         val setting = cacheNotificationPreferences.cacheNotification.value
+        val progressPercent = (progress.coerceIn(0f, 1f) * 100).toInt()
         if (!setting.show) {
-            cancelProgressNotification(appContext, COMIC_CACHE_NOTIFICATION_ID_BASE + groupId)
+            showProgressNotification(
+                context = appContext,
+                notificationId = COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID,
+                title = "正在后台缓存漫画",
+                text = "下载进行中",
+                progressPercent = progressPercent,
+                navigateRoute = NAVIGATE_ROUTE_DOWNLOAD,
+            )
             return
         }
         val comicName = downloadTask.groupName.ifBlank { downloadTask.name }
@@ -42,13 +50,13 @@ class DeviceDownloadFeedback(
         } else {
             "正在缓存漫画"
         }
-        val progressPercent = (progress.coerceIn(0f, 1f) * 100).toInt()
         showProgressNotification(
             context = appContext,
-            notificationId = COMIC_CACHE_NOTIFICATION_ID_BASE + groupId,
+            notificationId = COMIC_DOWNLOAD_FOREGROUND_NOTIFICATION_ID,
             title = title,
             text = "$progressPercent%",
-            progressPercent = progressPercent
+            progressPercent = progressPercent,
+            navigateRoute = NAVIGATE_ROUTE_DOWNLOAD,
         )
     }
 
