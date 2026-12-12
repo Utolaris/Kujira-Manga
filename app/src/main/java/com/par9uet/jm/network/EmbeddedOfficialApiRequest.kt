@@ -1,19 +1,39 @@
 package com.par9uet.jm.network
 
+import com.google.gson.JsonParser
 import com.par9uet.jm.core.network.OfficialApiSignature
+import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool
+import kotlinx.coroutines.CancellationException
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MultipartBody
 import okhttp3.Request
+
+internal fun Request.Builder.signOfficialApi(timestamp: String): Request.Builder =
+    header("Token", OfficialApiSignature.token(timestamp))
+        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+
+/** 章节和签到只接受 JSON 对象。业务结果在解密成功后判定，失败时不重放请求。 */
+internal fun decryptOfficialObject(encoded: String, timestamp: String): String? {
+    for (secret in OfficialApiSignature.responseSecrets) {
+        try {
+            val decoded = JmCryptoTool.decryptApiResponse(encoded, timestamp, secret)
+            if (JsonParser.parseString(decoded).isJsonObject) return decoded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A wrong key may either fail decryption or produce invalid JSON.
+        }
+    }
+    return null
+}
 
 /** Align SDK API headers and form posts with the official WebView client. */
 internal fun Request.withOfficialApiRequest(apiDomains: Collection<String>): Request {
     if (!url.isHttps || url.host !in apiDomains) return this
     val timestamp = header("tokenparam")?.substringBefore(',')?.takeIf { it.isNotEmpty() }
         ?: return this
-    val builder = newBuilder()
-        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
-        .header("Token", OfficialApiSignature.token(timestamp))
+    val builder = newBuilder().signOfficialApi(timestamp)
 
     // SDK response decryption uses this same timestamp, so retain it while replacing its
     // older token secret/version. Official fetchPost sends FormData for these API calls.

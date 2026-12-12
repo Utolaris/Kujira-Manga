@@ -16,14 +16,6 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.scalars.ScalarsConverterFactory
 
-/**
- * 活动网络会话 cookie 的清除入口。Retrofit 客户端使用 CookieJar.NO_COOKIES，
- * 此接口已无真实能力，保留仅为兼容旧绑定，不应被会话层依赖。
- */
-interface ActiveSessionCookieStore {
-    fun clearCookie()
-}
-
 class Retrofit(
     baseUrlInterceptor: BaseUrlInterceptor,
     toastInterceptor: ToastInterceptor,
@@ -36,7 +28,7 @@ class Retrofit(
     dns: Dns,
     connectionPool: ConnectionPool = ConnectionPool(5, 60, TimeUnit.SECONDS),
     httpCache: Cache? = null,
-) : ActiveSessionCookieStore {
+) {
     internal val okHttpClient by lazy {
         OkHttpClient.Builder()
             .applyAppHttpDefaults(
@@ -65,12 +57,5 @@ class Retrofit(
             .build()
     }
 
-    fun <T> createService(cls: Class<T>): T {
-        val service = retrofit.create(cls)
-        return service
-    }
-
-    // Retrofit only serves public promote/setting endpoints. It owns no authentication state;
-    // logout still clears the sole Embedded session through UserManager's existing boundary.
-    override fun clearCookie() = Unit
+    fun <T> createService(cls: Class<T>): T = retrofit.create(cls)
 }

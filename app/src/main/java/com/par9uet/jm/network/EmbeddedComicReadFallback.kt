@@ -1,10 +1,8 @@
 package com.par9uet.jm.network
 
 import com.google.gson.JsonParser
-import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.api.model.JmImage
 import io.github.jukomu.jmcomic.core.constant.JmConstants
-import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -61,14 +59,7 @@ internal fun decryptComicReadEnvelope(body: String, timestamp: String): String? 
         ?.asString
         ?.takeIf { it.isNotBlank() && it != "[]" }
         ?: return null
-    for (secret in listOf(OfficialApiSignature.SECRET, OfficialApiSignature.FALLBACK_SECRET)) {
-        val decoded = runCatching { JmCryptoTool.decryptApiResponse(encoded, timestamp, secret) }.getOrNull()
-        if (!decoded.isNullOrBlank()) {
-            val isValidJson = runCatching { JsonParser.parseString(decoded).isJsonObject }.getOrDefault(false)
-            if (isValidJson) return decoded
-        }
-    }
-    return null
+    return decryptOfficialObject(encoded, timestamp)
 }
 
 /**
@@ -158,8 +149,7 @@ internal suspend fun fetchComicReadFromHost(
         .url(url)
         .get()
         .header("User-Agent", userAgent)
-        .header("Token", OfficialApiSignature.token(timestamp))
-        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+        .signOfficialApi(timestamp)
         .build()
     val effectiveClient = if (callTimeoutMs != null && callTimeoutMs > 0L) {
         client.newBuilder().callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS).build()

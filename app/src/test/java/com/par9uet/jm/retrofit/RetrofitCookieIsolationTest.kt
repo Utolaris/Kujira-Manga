@@ -1,5 +1,6 @@
 package com.par9uet.jm.retrofit
 
+import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.retrofit.converter.PrimitiveToRequestBodyConverterFactory
@@ -21,7 +22,7 @@ import org.junit.Test
 import retrofit2.converter.scalars.ScalarsConverterFactory
 
 class RetrofitCookieIsolationTest {
-    @Test fun publicRequestsIgnoreSetCookieAcrossPathsHostsAndLogout() {
+    @Test fun publicRequestsIgnoreSetCookieAcrossPathsAndHosts() {
         MockWebServer().use { server ->
             server.start()
             val endpoint = object : ApiEndpointPreference {
@@ -42,7 +43,7 @@ class RetrofitCookieIsolationTest {
                 ScalarsConverterFactory.create(), ResponseConverterFactory(toast), PrimitiveToRequestBodyConverterFactory(),
                 DohManager(prefs, editor))
             for ((index, path) in listOf("/promote", "/setting", "/promote").withIndex()) {
-                if (index == 2) { retrofit.clearCookie(); endpoint.apiEndpoint.value = "http://127.0.0.1" }
+                if (index == 2) endpoint.apiEndpoint.value = "http://127.0.0.1"
                 server.enqueue(
                     MockResponse.Builder()
                         .body("public data")
@@ -54,8 +55,8 @@ class RetrofitCookieIsolationTest {
                 }
                 val request = server.takeRequest()
                 assertNull(request.headers["Cookie"])
-                assertEquals("${API_TS},2.1.14", request.headers["Tokenparam"])
-                assertEquals(API_TOKEN_HASH, request.headers["Token"])
+                assertEquals("${PublicApiSignature.timestamp},2.1.14", request.headers["Tokenparam"])
+                assertEquals(PublicApiSignature.token, request.headers["Token"])
             }
         }
     }

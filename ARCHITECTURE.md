@@ -114,11 +114,11 @@ data/ repository/ retrofit/   历史命名保留
 9. **DoH 解析器发布顺序**（`network/DohManager`）：`ensureResolver()` 为 `@Synchronized`，先发布 `resolverKey` 再建客户端，读者取同一把锁；`init()` 复用首屏已有 resolver，不得调用 `rebuildResolver()` 掐断在途阅读连接。
 10. **自动恢复失败不丢身份**（`session/UserManager`）：仅 HTTP 401 或明确业务码 401 触发恢复（禁凭文案或 FormBody 空参判定）；恢复失败保留账号与 Cookie，返回 `Network` + `TemporaryFailure` 并按 30 / 60 / 120 / 240s（封顶 5 分钟）退避；独立登录客户端仅继承可信域的 `__cflb`、不继承 AVS，且禁用 SDK 重试。
 11. **会话令牌单写者**（`network/EmbeddedSessionCookies`）：`AVS` 仅允许由登录流程写入加密 `auth_session_v2` 记录；JWT 仅发往当前可信 HTTPS API 域名，域名下发等外部请求不带 AVS / JWT；响应侧合并及登录候选客户端均剥离 `Set-Cookie: AVS` 防止公开响应污染；退出登录须确认不依赖 Keystore 的撤销标记落盘后再清内存与旧记录。
-12. **官方 API 签名**（`core/network/OfficialApiSignature`）：SDK 与 Retrofit 统一使用官方 Token 密钥、版本与 `md5(timestamp + secret)` 算法；SDK 保留原始请求时间戳以匹配内部解密，表单 POST 走 multipart FormData。
+12. **官方 API 签名**（`core/network/OfficialApiSignature`）：SDK 与 Retrofit 统一使用官方 Token 密钥、版本与 `md5(timestamp + secret)` 算法；公开 Retrofit 端点由 `retrofit/protocol/PublicApiSignature` 固定进程时间戳，拦截器和转换器只读该快照，客户端无 Cookie 状态。SDK 保留原始请求时间戳以匹配内部解密，表单 POST 走 multipart FormData。
 13. **下载目录不做 `.nomedia` 屏蔽**：绝不能向用户选定下载目录写入 `.nomedia`（会导致系统文件管理器隐藏漫画）；若日后在私有 `cacheDir` 恢复相册屏蔽，须另行隔离。
 14. **诊断与系统备份隐私**：登录日志经严格 JSON 解析递归脱敏敏感字段及加密 `data`；系统云备份与设备迁移排除 Room DB、导出日志、加密 preferences 与未授权下载目录 URI。
 
 ## 构建与环境约束
 
 - **JDK / 语言级别**：Java & Kotlin bytecode **21**，Gradle daemon 必须用 **Eclipse Temurin 21**（`scripts/jdk-guard.sh` 强制校验）。**不要用 GraalVM**（`JdkImageTransform` jlink 会失败），也不要把本机 `org.gradle.java.home` 写进 `gradle.properties`。
-- **协议常量与密钥**：`retrofit/ApiContext.kt` 中的 `APP_DATA_SECRET` 为公开客户端协议盐（非签名/用户私钥）；Release 签名与环境变量注入见 [docs/release-signing.md](docs/release-signing.md)；用户凭据经 Android Keystore AES-GCM 加密落盘。
+- **协议常量与密钥**：`core/network/OfficialApiSignature` 中的主盐与备用盐 为公开客户端协议盐（非签名/用户私钥）；Release 签名与环境变量注入见 [docs/release-signing.md](docs/release-signing.md)；用户凭据经 Android Keystore AES-GCM 加密落盘。

@@ -27,14 +27,14 @@ import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
 import io.github.jukomu.jmcomic.api.model.JmCategoryMeta
 import io.github.jukomu.jmcomic.api.model.JmComment
 import com.google.gson.JsonParser
-import com.par9uet.jm.core.network.OfficialApiSignature
+import com.par9uet.jm.network.decryptOfficialObject
+import com.par9uet.jm.network.signOfficialApi
 import io.github.jukomu.jmcomic.api.exception.ResponseException
 import io.github.jukomu.jmcomic.api.model.JmDailyCheckInRecordItem
 import io.github.jukomu.jmcomic.api.model.JmDailyCheckInStatus
 import io.github.jukomu.jmcomic.api.model.JmUserInfo
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.constant.JmConstants
-import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool
 import kotlinx.coroutines.CancellationException
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext
@@ -418,16 +418,9 @@ internal fun parseDailyCheckInEnvelope(
     if (encoded.isBlank()) {
         throw ResponseException("签到响应 data 为空", httpCode)
     }
-    for (secret in listOf(OfficialApiSignature.SECRET, OfficialApiSignature.FALLBACK_SECRET)) {
-        val decoded = runCatching { JmCryptoTool.decryptApiResponse(encoded, timestamp, secret) }.getOrNull()
-        if (!decoded.isNullOrBlank()) {
-            val isJsonObject = runCatching { JsonParser.parseString(decoded).isJsonObject }.getOrDefault(false)
-            if (isJsonObject) {
-                return parseDailyCheckInActionResult(decoded)
-            }
-        }
-    }
-    throw ResponseException("签到响应解密失败", httpCode)
+    val decoded = decryptOfficialObject(encoded, timestamp)
+        ?: throw ResponseException("签到响应解密失败", httpCode)
+    return parseDailyCheckInActionResult(decoded)
 }
 
 private fun executeDailyCheckIn(
@@ -448,8 +441,7 @@ private fun executeDailyCheckIn(
         .build()
     val request = Request.Builder()
         .url(url)
-        .header("Token", OfficialApiSignature.token(timestamp))
-        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+        .signOfficialApi(timestamp)
         .post(body)
         .build()
     val response = client.executeRequest(request)

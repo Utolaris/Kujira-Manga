@@ -36,8 +36,7 @@ internal fun executeNotificationRequest(
     }.build()
     val timestamp = (System.currentTimeMillis() / 1000).toString()
     val request = Request.Builder().url(url)
-        .header("Token", OfficialApiSignature.token(timestamp))
-        .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+        .signOfficialApi(timestamp)
     if (method == "POST") request.post(MultipartBody.Builder().setType(MultipartBody.FORM).apply {
         parameters.forEach { (key, value) -> addFormDataPart(key, value) }
     }.build())
@@ -72,7 +71,7 @@ private fun decodeNotificationData(encodedData: String, timestamp: String): Stri
     // The SDK substitutes a missing-album object for empty data; notification calls must fail instead.
     check(encodedData !in setOf("", "[]", "null")) { "通知接口缺少加密响应" }
     var failure: Exception? = null
-    for (secret in listOf(OfficialApiSignature.SECRET, "18comicAPPContent")) {
+    for (secret in OfficialApiSignature.responseSecrets) {
         try {
             val decoded = JmCryptoTool.decryptApiResponse(encodedData, timestamp, secret)
             // A successful AES operation alone is insufficient; the official client requires JSON.

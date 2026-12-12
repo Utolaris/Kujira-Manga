@@ -1,6 +1,5 @@
 package com.par9uet.jm.network
 
-import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.core.net.model.JmApiResponse
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.constant.JmConstants
@@ -20,8 +19,7 @@ class EmbeddedDinnerApi(private val clientProvider: () -> JmApiClient) {
         }.build()
         val timestamp = (System.currentTimeMillis() / 1000).toString()
         val request = Request.Builder().url(url)
-            .header("Token", OfficialApiSignature.token(timestamp))
-            .header("Tokenparam", OfficialApiSignature.tokenParam(timestamp))
+            .signOfficialApi(timestamp)
             .build()
         JmApiResponse(client.executeRequest(request), timestamp).apply { requireSuccess() }.decodedData
     }

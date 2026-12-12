@@ -8,6 +8,11 @@ object OfficialApiSignature {
     const val SECRET = "185Hcomic3PAPP7R"
     const val FALLBACK_SECRET = "18comicAPPContent"
 
+    internal val responseSecrets = listOf(SECRET, FALLBACK_SECRET)
+
     fun token(timestamp: String): String = md5(timestamp + SECRET)
+    internal fun responseKeys(timestamp: String): List<String> =
+        responseSecrets.map { secret -> md5(timestamp + secret) }
+
     fun tokenParam(timestamp: String): String = "$timestamp,$VERSION"
 }

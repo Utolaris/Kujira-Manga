@@ -57,7 +57,11 @@ class CheckCouplingTest(unittest.TestCase):
 
             imports, _, _, lines = check_coupling.scan(root)
             cycles = check_coupling.find_cycles(imports, set(lines))
-            unexpected_sccs, unexpected_edges = check_coupling.check_strict_cycles(imports, cycles)
+            group = frozenset({"retrofit", "retrofit/converter", "retrofit/interceptor"})
+            allowed = {(a, b) for a in group for b in group if "retrofit" in (a, b)}
+            unexpected_sccs, unexpected_edges = check_coupling.check_strict_cycles(
+                imports, cycles, {group: allowed}
+            )
 
         self.assertEqual([], unexpected_sccs)
         self.assertEqual([("retrofit/converter", "retrofit/interceptor")], unexpected_edges)

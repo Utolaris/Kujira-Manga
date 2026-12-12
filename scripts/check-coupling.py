@@ -7,7 +7,7 @@
     ui/pagingSource  ui/interaction  ui/models
     cache/migration
     database/model  database/dao  database/converter
-    retrofit/model  retrofit/service  retrofit/converter  retrofit/interceptor
+    retrofit/protocol  retrofit/model  retrofit/service  retrofit/converter  retrofit/interceptor
     download/{coordinator,molecule,atom,export,model}
     reader/{atom,molecule,coordinator}
     favorites/{data,model,sync,usecase,presentation}
@@ -38,7 +38,7 @@ SINGLE = {
     ("cache", "migration"),
     ("database", "model"), ("database", "dao"), ("database", "converter"),
     ("retrofit", "model"), ("retrofit", "service"), ("retrofit", "converter"),
-    ("retrofit", "interceptor"),
+    ("retrofit", "interceptor"), ("retrofit", "protocol"),
     ("download", "coordinator"), ("download", "molecule"), ("download", "atom"),
     ("download", "export"), ("download", "model"),
     ("reader", "atom"), ("reader", "molecule"), ("reader", "coordinator"),
@@ -57,12 +57,6 @@ KNOWN_DOCUMENTED_CYCLES = {
         ("reader/coordinator", "reader"),
         ("reader/molecule", "reader"),
         ("reader/molecule", "reader/atom"),
-    }),
-    frozenset({"retrofit", "retrofit/converter", "retrofit/interceptor"}): frozenset({
-        ("retrofit", "retrofit/converter"),
-        ("retrofit", "retrofit/interceptor"),
-        ("retrofit/converter", "retrofit"),
-        ("retrofit/interceptor", "retrofit"),
     }),
     frozenset({"ui/components", "ui/glass", "ui/interaction", "ui/navigation", "ui/theme"}): frozenset({
         ("ui/components", "ui/glass"),

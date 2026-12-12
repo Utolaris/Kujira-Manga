@@ -4,7 +4,6 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
-import com.par9uet.jm.retrofit.decryptData
 import com.par9uet.jm.core.network.ResponseWrapper
 import com.par9uet.jm.core.ToastManager
 import okhttp3.ResponseBody
