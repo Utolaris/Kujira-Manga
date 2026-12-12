@@ -149,6 +149,28 @@ class ReaderPipelineTest {
     }
 
     @Test
+    fun bulkCancellationKeepsSharedVisibleAndDownloadLeases() = runBlocking {
+        val registry = ReaderInFlightRegistry<String, Int>(this)
+        val leases = listOf("visible", "download", "old", "keep").map { key ->
+            registry.acquire(key, ReaderRequestPriority.PREFETCH) { 1 }
+        } + listOf(
+            registry.acquire("visible", ReaderRequestPriority.VISIBLE) { error("duplicate load") },
+            registry.acquire("download", ReaderRequestPriority.BACKGROUND) { error("duplicate load") },
+        )
+        try {
+            assertEquals(1, registry.cancelPrefetchMatching { it != "keep" })
+            assertFalse(registry.cancelPrefetch("old"))
+            assertEquals(ReaderRequestPriority.PREFETCH, registry.priority("keep"))
+            registry.cancelAllPrefetch()
+            assertFalse(registry.cancelPrefetch("keep"))
+            assertEquals(ReaderRequestPriority.VISIBLE, registry.priority("visible"))
+            assertEquals(ReaderRequestPriority.BACKGROUND, registry.priority("download"))
+        } finally {
+            leases.forEach { it.release() }
+        }
+    }
+
+    @Test
     fun prefetchCancellationDoesNotCancelBackgroundDownloadWork() {
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

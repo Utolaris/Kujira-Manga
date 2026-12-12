@@ -82,7 +82,10 @@ internal class ReaderInFlightRegistry<K, V>(
         val cleanupStarted: AtomicBoolean,
         val visibilityLock: Any = Any(),
         val visibilityObservers: LinkedHashSet<(Boolean) -> Unit> = LinkedHashSet(),
-    )
+    ) {
+        val hasConsumers: Boolean
+            get() = visibleConsumers.get() > 0 || prefetchConsumers.get() > 0 || backgroundConsumers.get() > 0
+    }
 
     private val entries = ConcurrentHashMap<K, Entry<V>>()
     suspend fun request(
@@ -137,53 +140,27 @@ internal class ReaderInFlightRegistry<K, V>(
 
     fun cancelPrefetch(key: K): Boolean {
         val entry = entries[key] ?: return false
-        if (
-            entry.visibleConsumers.get() > 0 ||
-            entry.backgroundConsumers.get() > 0 ||
-            (
-                entry.prefetchConsumers.get() <= 0 &&
-                entry.priorityRef.get() != ReaderRequestPriority.PREFETCH
-            )
-        ) return false
-        entries.remove(key, entry)
-        entry.deferred.cancel()
-        return true
+        return cancelPrefetch(key, entry)
     }
 
-    fun cancelPrefetchMatching(predicate: (K) -> Boolean): Int {
-        var cancelled = 0
-        entries.entries.toList().forEach { (key, entry) ->
-            if (
-                predicate(key) &&
-                entry.visibleConsumers.get() <= 0 &&
-                entry.backgroundConsumers.get() <= 0 &&
-                (
-                    entry.prefetchConsumers.get() > 0 ||
-                    entry.priorityRef.get() == ReaderRequestPriority.PREFETCH
-                ) &&
-                entries.remove(key, entry)
-            ) {
-                entry.deferred.cancel()
-                cancelled++
-            }
+    fun cancelPrefetchMatching(predicate: (K) -> Boolean): Int =
+        entries.entries.toList().count { (key, entry) ->
+            predicate(key) && cancelPrefetch(key, entry)
         }
-        return cancelled
-    }
 
     fun cancelAllPrefetch() {
-        entries.entries.toList().forEach { (key, entry) ->
-            if (
-                entry.visibleConsumers.get() <= 0 &&
-                entry.backgroundConsumers.get() <= 0 &&
-                (
-                    entry.prefetchConsumers.get() > 0 ||
-                    entry.priorityRef.get() == ReaderRequestPriority.PREFETCH
-                ) &&
-                entries.remove(key, entry)
-            ) {
-                entry.deferred.cancel()
-            }
+        cancelPrefetchMatching { true }
+    }
+
+    private fun cancelPrefetch(key: K, entry: Entry<V>): Boolean {
+        if (entry.visibleConsumers.get() > 0 || entry.backgroundConsumers.get() > 0) return false
+        if (entry.prefetchConsumers.get() <= 0 && entry.priorityRef.get() != ReaderRequestPriority.PREFETCH) {
+            return false
         }
+        // A replacement may have taken this key while the snapshot was being visited.
+        if (!entries.remove(key, entry)) return false
+        entry.deferred.cancel()
+        return true
     }
 
     private fun createEntry(
@@ -266,7 +243,7 @@ internal class ReaderInFlightRegistry<K, V>(
         if (priority == ReaderRequestPriority.VISIBLE) {
             synchronized(entry.visibilityLock) {
                 val count = entry.visibleConsumers.incrementAndGet()
-                visibleRequestsTracker().retain()
+                visibleRequestTracker.retain()
                 entry.priorityRef.set(ReaderRequestPriority.VISIBLE)
                 if (count == 1 && entry.visibilityObservers.isNotEmpty()) {
                     entry.visibilityObservers.toList().forEach { it(true) }
@@ -290,14 +267,11 @@ internal class ReaderInFlightRegistry<K, V>(
             synchronized(entry.visibilityLock) {
                 val count = entry.visibleConsumers.decrementAndGet()
                 // Count every visible consumer, not only the last consumer of a page.
-                visibleRequestsTracker().release()
+                visibleRequestTracker.release()
                 if (count <= 0) {
                     entry.priorityRef.set(
-                        when {
-                            entry.backgroundConsumers.get() > 0 -> ReaderRequestPriority.BACKGROUND
-                            entry.prefetchConsumers.get() > 0 -> ReaderRequestPriority.PREFETCH
-                            else -> ReaderRequestPriority.PREFETCH
-                        }
+                        if (entry.backgroundConsumers.get() > 0) ReaderRequestPriority.BACKGROUND
+                        else ReaderRequestPriority.PREFETCH
                     )
                     if (entry.visibilityObservers.isNotEmpty()) {
                         entry.visibilityObservers.toList().forEach { it(false) }
@@ -312,26 +286,14 @@ internal class ReaderInFlightRegistry<K, V>(
             }
         }
 
-        if (
-            entry.visibleConsumers.get() <= 0 &&
-            entry.prefetchConsumers.get() <= 0 &&
-            entry.backgroundConsumers.get() <= 0 &&
-            !entry.deferred.isCompleted
-        ) {
+        if (!entry.hasConsumers && !entry.deferred.isCompleted) {
             scope.launchCancellationCheck(key, entry, cancellationGraceMillis)
         }
         maybeFinalize(key, entry)
     }
 
-    private fun visibleRequestsTracker(): ReaderVisibleRequestTracker = visibleRequestTracker
-
     private fun maybeFinalize(key: K, entry: Entry<V>) {
-        if (
-            !entry.deferred.isCompleted ||
-            entry.visibleConsumers.get() > 0 ||
-            entry.prefetchConsumers.get() > 0 ||
-            entry.backgroundConsumers.get() > 0
-        ) return
+        if (!entry.deferred.isCompleted || entry.hasConsumers) return
         entries.remove(key, entry)
         if (entry.cleanupStarted.compareAndSet(false, true)) {
             entry.valueRef.get()?.let { value ->
@@ -347,13 +309,7 @@ internal class ReaderInFlightRegistry<K, V>(
     ) {
         launch {
             delay(graceMillis.coerceAtLeast(0L))
-            if (
-                entries[key] === entry &&
-                entry.visibleConsumers.get() <= 0 &&
-                entry.prefetchConsumers.get() <= 0 &&
-                entry.backgroundConsumers.get() <= 0 &&
-                !entry.deferred.isCompleted
-            ) {
+            if (entries[key] === entry && !entry.hasConsumers && !entry.deferred.isCompleted) {
                 entry.deferred.cancel()
             }
         }

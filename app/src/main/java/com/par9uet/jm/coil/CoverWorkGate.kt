@@ -65,37 +65,22 @@ internal class CoverDecodeScheduler(
         // background decode budget and tighten concurrency while scrolling to keep frames smooth.
         // Newly fetched network images wait for scrolling to settle.
         val isDisk = dataSource != DataSource.NETWORK
-        val allowWhileScrolling = isDisk
+        val permits = if (isDisk) diskPermits else networkPermits
         while (true) {
-            gate.awaitDecodeReady(allowWhileScrolling)
-            val useScrollingThrottle = isDisk && gate.isScrolling && scrollingDiskPermits !== diskPermits
-            val permits = if (isDisk) diskPermits else networkPermits
-            if (useScrollingThrottle) {
-                scrollingDiskPermits.withPermit {
-                    permits.withPermit {
-                        if (gate.isDecodeReady(allowWhileScrolling)) {
-                            val result = block()
-                            if (paceIdle || gate.isScrolling) {
-                                awaitFrame()
-                            }
-                            return result
-                        }
-                    }
-                }
-            } else {
+            gate.awaitDecodeReady(allowWhileScrolling = isDisk)
+            val throttle = scrollingDiskPermits.takeIf { isDisk && gate.isScrolling && it !== diskPermits }
+            throttle?.acquire()
+            try {
                 permits.withPermit {
-                    // Visibility can change while queued behind another decode.
-                    if (gate.isDecodeReady(allowWhileScrolling)) {
+                    // Visibility can change while queued. Hold both permits through publication.
+                    if (gate.isDecodeReady(allowWhileScrolling = isDisk)) {
                         val result = block()
-                        // Hold the permit through publication pacing during scroll (or when paceIdle
-                        // is enabled): fast disk decodes during a fling will not burst into one frame,
-                        // while idle page entry publishes concurrently.
-                        if (paceIdle || gate.isScrolling) {
-                            awaitFrame()
-                        }
+                        if (paceIdle || gate.isScrolling) awaitFrame()
                         return result
                     }
                 }
+            } finally {
+                throttle?.release()
             }
         }
     }
