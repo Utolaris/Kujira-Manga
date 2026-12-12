@@ -8,15 +8,15 @@ class SearchQuerySyntaxTest {
     fun parsesMultipleExcludedTags() {
         val syntax = parseSearchSyntax("artist +tag -a -b")
 
-        assertEquals(listOf("artist", "tag"), syntax.includes)
+        assertEquals("artist +tag", syntax.editableContent)
         assertEquals(listOf("a", "b"), syntax.excludes)
     }
 
     @Test
     fun extractsEditableSearchContentWithoutExcludedTags() {
-        val content = searchContentWithoutExcludedTags("artist +tag -a -b")
-
-        assertEquals("artist +tag", content)
+        val syntax = parseSearchSyntax(" artist+tag -a -A +tag  --b - + c ")
+        assertEquals("artist +tag +tag c", syntax.editableContent)
+        assertEquals(listOf("a", "b"), syntax.excludes)
     }
 
     @Test

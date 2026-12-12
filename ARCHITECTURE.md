@@ -81,7 +81,7 @@ data/ repository/ retrofit/   历史命名保留
 以下为未单独成篇、容易踩坑的跨层领域不变量：
 
 - **玻璃弹窗**：`GlassModal` / `GlassSurface` 必须放在 `GlassCaptureHost.overlayContent` 内（放 source 会静默退化纯色）；组件内禁自开 `GlassModal`；平板统一按当前窗口 75% 宽度；收藏筛选保留实色 `ModalBottomSheet`。
-- **列表 Paging 与封面**：搜索、评论（含历史）和周推荐共用 `RemotePaging.kt` 的配置、错误映射和原始页判定。收藏使用本地 Room 分页。收藏/评论历史/周推荐共用 `flatMapLatest` 内 `cachedIn(viewModelScope)` + 外层 `stateIn(..., Eagerly, PagingData.empty())`；搜索排除标签只拼 `-tag` 交服务端，不做本地二次拉详情过滤；封面统一 `jm-cover-{id}` + `CoverWorkGate` + 独立 OkHttp 连接池（全局 12 / 每 host 4），网络响应先校验图片头，读取时按键移除遗留空缓存；`PullRefreshAndLoadMoreGrid` 顶圈只响应手势下拉。
+- **列表 Paging 与封面**：搜索、评论（含历史）和周推荐共用 `RemotePaging.kt` 的配置、错误映射和原始页判定。收藏使用本地 Room 分页。收藏/评论历史/周推荐共用 `flatMapLatest` 内 `cachedIn(viewModelScope)` + 外层 `stateIn(..., Eagerly, PagingData.empty())`；`parseSearchSyntax` 同时生成可编辑文本和排除项。搜索路由与分页日志省略关键词和标签值。搜索排除标签只拼 `-tag` 交服务端，不做本地二次拉详情过滤；封面统一 `jm-cover-{id}` + `CoverWorkGate` + 独立 OkHttp 连接池（全局 12 / 每 host 4），网络响应先校验图片头，读取时按键移除遗留空缓存；`PullRefreshAndLoadMoreGrid` 顶圈只响应手势下拉。
 - **缓存额度与清理（`cache/CacheBudget`）**：
   - `UNLIMITED_MB = -1` 必须穿透 `LocalSetting` coerce（**禁夹成 256**）；有限值 snap 到 512 MB / 1 / 2 / 4 / 8 GB；无限额度时各组件按 `MAX_TOTAL_MB` 算技术上限，但 `overBudget` 恒为 `false`。
   - 份额固定 COMMON 7/30 + READER 14/30 + DOWNLOAD 30%；下载豁免时 DOWNLOAD 30% 按 1:2 并入 cover (7/21) 与 reader (14/21)；新增分区前必须确认存在写入方。

@@ -28,16 +28,13 @@ fun flattenBlockedTagTemplates(templates: List<BlockedTagTemplate>): List<String
     )
 }
 
-fun Comic.isBlockedByTags(blockedTags: List<String>): Boolean {
-    val normalizedBlockedTags = normalizeBlockedTagList(blockedTags)
-    if (normalizedBlockedTags.isEmpty()) return false
-    val blockedSet = normalizedBlockedTags.map { it.lowercase() }.toSet()
-    return (tagList + roleList + workList)
-        .map { it.trim().lowercase() }
-        .any { it in blockedSet }
-}
-
+/** One normalized lookup per list. Match complete terms across tags, roles and works. */
 fun List<Comic>.filterBlockedTags(blockedTags: List<String>): List<Comic> {
     if (blockedTags.isEmpty()) return this
-    return filterNot { it.isBlockedByTags(blockedTags) }
+    val blocked = normalizeBlockedTagList(blockedTags).mapTo(hashSetOf()) { it.lowercase() }
+    if (blocked.isEmpty()) return this
+    fun List<String>.hasBlockedTerm(): Boolean = any { normalizeBlockedTag(it).lowercase() in blocked }
+    return filterNot { comic ->
+        comic.tagList.hasBlockedTerm() || comic.roleList.hasBlockedTerm() || comic.workList.hasBlockedTerm()
+    }
 }

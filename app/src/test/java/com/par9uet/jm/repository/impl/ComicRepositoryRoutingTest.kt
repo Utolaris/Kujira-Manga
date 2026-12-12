@@ -86,7 +86,6 @@ class ComicRepositoryRoutingTest {
         override suspend fun deleteFavoriteFolder(folderId: String): NetWorkResult<Unit> = routingStub()
         override suspend fun renameFavoriteFolder(folderId: String, newName: String): NetWorkResult<Unit> = routingStub()
         override suspend fun moveComicToFolder(comicId: Int, folderId: String): NetWorkResult<Unit> = routingStub()
-        override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> = emptySet()
         override suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray? = null
     }
 

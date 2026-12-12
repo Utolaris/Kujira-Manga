@@ -131,10 +131,6 @@ class SearchComicPagingSourceTest {
             throw AssertionError("unreachable")
         }
 
-        override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> {
-            error("getComicIdsByTag should not be used for search exclusions")
-        }
-
         override suspend fun collectComic(id: Int): NetWorkResult<Unit> = unused()
 
         override suspend fun unCollectComic(id: Int): NetWorkResult<Unit> = unused()

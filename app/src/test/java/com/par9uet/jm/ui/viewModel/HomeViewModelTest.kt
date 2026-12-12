@@ -147,7 +147,6 @@ class HomeViewModelTest {
             commentId: Int?
         ): NetWorkResult<ActionResult> = NetWorkResult.Error("stub")
 
-        override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> = emptySet()
     }
 
     private fun item(id: Int): Comic = Comic(

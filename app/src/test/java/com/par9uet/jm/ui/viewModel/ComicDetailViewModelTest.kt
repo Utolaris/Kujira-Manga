@@ -672,7 +672,6 @@ class ComicDetailViewModelTest {
         override suspend fun getCommentList(page: Int, comicId: Int): NetWorkResult<CommentPage> =
             pagedComments?.invoke(page, comicId) ?: comments(comicId)
         override suspend fun comment(content: String, comicId: Int, commentId: Int?): NetWorkResult<ActionResult> = unused()
-        override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> = emptySet()
 
         private fun <T> unused(): NetWorkResult<T> = NetWorkResult.Error("unused")
     }

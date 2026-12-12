@@ -77,7 +77,6 @@ import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.SearchViewModel
 import com.par9uet.jm.contentfilter.normalizeSearchExcludedTags
 import com.par9uet.jm.contentfilter.parseSearchSyntax
-import com.par9uet.jm.contentfilter.searchContentWithoutExcludedTags
 import com.par9uet.jm.contentfilter.serializeExcludedTags
 import org.koin.compose.viewmodel.koinActivityViewModel
 
@@ -95,14 +94,13 @@ fun ComicSearchScreen(
     // 从搜索结果页返回时，ViewModel 持有最新搜索参数；首次进入时 ViewModel 为空，回退到 URL 参数
     val effectiveSearchContent = searchComicFilterState.searchContent.ifBlank { initialSearchContent }
     val effectiveExcludedTags = searchComicFilterState.excludedTags.ifEmpty { initialExcludedTags }
-    val editableInitialContent = remember(effectiveSearchContent) {
-        searchContentWithoutExcludedTags(effectiveSearchContent)
-    }
+    val initialSyntax = remember(effectiveSearchContent) { parseSearchSyntax(effectiveSearchContent) }
+    val editableInitialContent = initialSyntax.editableContent
     val textFieldState = rememberTextFieldState(initialText = editableInitialContent)
     var excludedTags by remember(effectiveSearchContent, effectiveExcludedTags) {
         mutableStateOf(
             normalizeSearchExcludedTags(
-                parseSearchSyntax(effectiveSearchContent).excludes + effectiveExcludedTags
+                initialSyntax.excludes + effectiveExcludedTags
             )
         )
     }
@@ -125,8 +123,7 @@ fun ComicSearchScreen(
     }
 
     fun search(text: String) {
-        val visibleSearchContent = searchContentWithoutExcludedTags(text).trim()
-        val inlineExcludedTags = parseSearchSyntax(text).excludes
+        val (visibleSearchContent, inlineExcludedTags) = parseSearchSyntax(text)
         val finalExcludedTags = normalizeSearchExcludedTags(excludedTags + inlineExcludedTags)
         if (visibleSearchContent.isBlank()) return
 

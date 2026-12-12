@@ -92,7 +92,4 @@ class ComicRepositoryImpl(
         commentId: Int?,
     ): NetWorkResult<ActionResult> =
         embeddedDataSource.comment(content, comicId, commentId).map { it.toActionResult() }
-
-    override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> =
-        embeddedDataSource.getComicIdsByTag(tagName, maxPages)
 }

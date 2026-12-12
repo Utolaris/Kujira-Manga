@@ -205,7 +205,6 @@ class ExtractCodeViewModelTest {
             commentId: Int?,
         ): NetWorkResult<ActionResult> = unused()
 
-        override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> = emptySet()
 
         private fun <T> unused(): NetWorkResult<T> = NetWorkResult.Error("unused")
     }

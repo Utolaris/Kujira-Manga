@@ -165,11 +165,10 @@ class SearchViewModel(
             searchContent = searchContent,
             excludedTags = excludedTags,
         )
-        // 路由参数是搜索结果页的唯一查询来源，先把「收到的原始查询」落日志，
-        // 否则空结果时无法区分「入口就没传关键词」与「上游返回空/推荐」。
+        // 诊断空查询与重复提交，仅记录状态，避免把关键词和排除项写入导出日志。
         log(
             "SearchViewModel",
-            "enterSearchResult content=[$searchContent] excluded=${excludedTags.size} " +
+            "enterSearchResult blank=${searchContent.isBlank()} excluded=${excludedTags.size} " +
                 "same=${next.matchesQuery(current)} revision=${current.revision}",
         )
         if (next.matchesQuery(current) && current.revision > 0L) {
@@ -189,7 +188,7 @@ class SearchViewModel(
         val current = _searchComicFilterState.value
         log(
             "SearchViewModel",
-            "submitSearch content=[$searchContent] excluded=${excludedTags.size} $excludedTags",
+            "submitSearch blank=${searchContent.isBlank()} excluded=${excludedTags.size}",
         )
         // 显式重搜的同一查询也视为新浏览：Pager 缓存作废（重复搜索必须真实触网），
         // 位置记录一并清掉，下次进入从顶部开始。

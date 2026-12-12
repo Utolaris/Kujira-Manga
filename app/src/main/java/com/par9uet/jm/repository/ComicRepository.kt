@@ -65,14 +65,4 @@ interface ComicRepository {
         comicId: Int,
         commentId: Int?
     ): NetWorkResult<ActionResult>
-
-    /**
-     * 通过 JMComic 内置 API 按标签名搜索，返回该标签下的漫画 ID 集合。
-     * 搜索排除已改为查询串 `-tag`，本方法不再参与搜索结果过滤。
-     *
-     * @param tagName 标签名（如 "催眠"）
-     * @param maxPages 最多扫描的页数（每页约 20 条），默认 5 页
-     * @return 该标签下的漫画 ID 集合；标签不存在或网络错误时返回空集合
-     */
-    suspend fun getComicIdsByTag(tagName: String, maxPages: Int = 5): Set<Int>
 }

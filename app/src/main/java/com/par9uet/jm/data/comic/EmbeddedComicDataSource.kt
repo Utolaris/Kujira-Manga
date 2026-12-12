@@ -22,13 +22,11 @@ import com.par9uet.jm.retrofit.model.HomeSwiperComicListItemResponse
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.retrofit.model.WeekRecommendComicResponse
 import com.par9uet.jm.retrofit.model.WeekResponse
-import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
 import io.github.jukomu.jmcomic.api.enums.Category
 import io.github.jukomu.jmcomic.api.enums.FavoriteFolderType
 import io.github.jukomu.jmcomic.api.enums.ForumMode
 import io.github.jukomu.jmcomic.api.enums.OrderBy
-import io.github.jukomu.jmcomic.api.enums.SearchMainTag
 import io.github.jukomu.jmcomic.api.enums.TimeOption
 import io.github.jukomu.jmcomic.api.model.ForumQuery
 import io.github.jukomu.jmcomic.api.model.JmImage
@@ -38,7 +36,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -81,7 +78,6 @@ interface ComicEmbeddedDataSource {
     suspend fun deleteFavoriteFolder(folderId: String): NetWorkResult<Unit>
     suspend fun renameFavoriteFolder(folderId: String, newName: String): NetWorkResult<Unit>
     suspend fun moveComicToFolder(comicId: Int, folderId: String): NetWorkResult<Unit>
-    suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int>
     suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray?
 }
 
@@ -480,45 +476,6 @@ class EmbeddedComicDataSource(
     ): NetWorkResult<Unit> = manageFavoriteFolder(
         FavoriteFolderType.MOVE, folderId, "", "收藏到指定文件夹失败", comicId.toString(),
     )
-
-    override suspend fun getComicIdsByTag(tagName: String, maxPages: Int): Set<Int> {
-        if (tagName.isBlank()) return emptySet()
-        return withContext(Dispatchers.IO) {
-            try {
-                val client = getEmbeddedClient()
-                val ids = mutableSetOf<Int>()
-                for (page in 1..maxPages.coerceAtLeast(1)) {
-                    val query = SearchQuery.Builder()
-                        .text(tagName)
-                        .mainTag(SearchMainTag.TAG)
-                        .page(page)
-                        .build()
-                    val result = try {
-                        client.search(query)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logError("EmbeddedComicDataSource", "搜索标签 [$tagName] 第${page}页失败：${e.message}")
-                        break
-                    }
-                    val content = result.content().orEmpty()
-                    if (content.isEmpty()) break
-                    content.forEach { meta ->
-                        meta.id().toIntOrNull()?.let { ids += it }
-                    }
-                    if (result.totalItems() <= page * 20) break
-                    if (page < maxPages) delay(150)
-                }
-                log("EmbeddedComicDataSource", "标签 [$tagName] 获取到 ${ids.size} 个漫画ID")
-                ids
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logError("EmbeddedComicDataSource", "获取标签 [$tagName] 漫画ID失败：${e.message}")
-                emptySet()
-            }
-        }
-    }
 
     override suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray? {
         val image = synchronized(imageCache) { imageCache[comicId]?.getOrNull(imageIndex) } ?: return null
