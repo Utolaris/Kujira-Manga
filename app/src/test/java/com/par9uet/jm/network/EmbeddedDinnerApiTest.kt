@@ -1,5 +1,6 @@
 package com.par9uet.jm.network
 
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
@@ -12,10 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.UnknownHostException
 import java.time.Duration
-import java.util.Base64
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 
 class EmbeddedDinnerApiTest {
     @Test fun `shared SDK transport sends official signatures and decodes both article endpoints`() = runTest {
@@ -31,10 +29,8 @@ class EmbeddedDinnerApiTest {
             requests += request
             val timestamp = requireNotNull(request.header("Tokenparam")).substringBefore(',')
             assertEquals(OfficialApiSignature.token(timestamp), request.header("Token"))
-            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(OfficialApiSignature.token(timestamp).toByteArray(), "AES"))
             val payload = if (request.url.encodedPath == "/blogs") """{"count":25,"list":[]}""" else """{"info":{"content":"<p>正文</p>"}}"""
-            val encoded = Base64.getEncoder().encodeToString(cipher.doFinal(payload.toByteArray()))
+            val encoded = encryptOfficialResponse(payload, timestamp)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"code":200,"data":"$encoded"}""".toResponseBody("application/json".toMediaType())).build()
         }.build()

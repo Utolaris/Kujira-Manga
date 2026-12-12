@@ -1,11 +1,11 @@
 package com.par9uet.jm.network
 
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.api.exception.JmComicException
 import io.github.jukomu.jmcomic.api.exception.ResponseException
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
-import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,10 +15,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.UnknownHostException
 import java.time.Duration
-import java.util.Base64
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 
 class EmbeddedNotificationApiTest {
     @Test fun `official notification transport signs GET and multipart POST and rejects protocol failures`() {
@@ -40,14 +37,12 @@ class EmbeddedNotificationApiTest {
             requests += request
             val timestamp = requireNotNull(request.header("Tokenparam")).substringBefore(',')
             assertEquals(OfficialApiSignature.token(timestamp), request.header("Token"))
-            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(JmCryptoTool.md5Hex(timestamp + responseSecret).toByteArray(), "AES"))
             val payload = payloadOverride ?: when (request.url.encodedPath) {
                 "/notifications" -> """{"total":0,"list":[]}"""
                 "/notifications/unreadCount" -> """{"comic_follow":2,"site_notice":1}"""
                 else -> if (request.method == "POST") "\"已订阅\"" else "true"
             }
-            val encoded = encodedOverride ?: Base64.getEncoder().encodeToString(cipher.doFinal(payload.toByteArray()))
+            val encoded = encodedOverride ?: encryptOfficialResponse(payload, timestamp, responseSecret)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(httpCode).message("OK")
                 .body("""{"code":$code,"data":${plainDataOverride ?: "\"$encoded\""},"errorMsg":"未登录"}""".toResponseBody("application/json".toMediaType())).build()
         }.build()

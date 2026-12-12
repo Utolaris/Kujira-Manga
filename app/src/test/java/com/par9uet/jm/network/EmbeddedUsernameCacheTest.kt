@@ -1,15 +1,12 @@
 package com.par9uet.jm.network
 
-import com.par9uet.jm.core.network.OfficialApiSignature
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
 import java.net.UnknownHostException
 import java.time.Duration
-import java.util.Base64
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -33,9 +30,7 @@ class EmbeddedUsernameCacheTest {
             assertEquals("POST", request.method)
             posts++
             val timestamp = requireNotNull(request.header("Tokenparam")).substringBefore(',')
-            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(OfficialApiSignature.token(timestamp).toByteArray(), "AES"))
-            val encoded = Base64.getEncoder().encodeToString(cipher.doFinal("""{"status":"ok","msg":"accepted"}""".toByteArray()))
+            val encoded = encryptOfficialResponse("""{"status":"ok","msg":"accepted"}""", timestamp)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"code":200,"data":"$encoded"}""".toResponseBody()).build()
         }.build()

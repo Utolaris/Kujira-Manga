@@ -1,15 +1,11 @@
 package com.par9uet.jm.network
 
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import com.par9uet.jm.core.network.OfficialApiSignature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 
 class EmbeddedComicReadFallbackTest {
 
@@ -73,10 +69,10 @@ class EmbeddedComicReadFallbackTest {
         val ts = "1796029070"
         val plain = """{"id":"1067066","scramble_id":"220980","images":["00001.webp"]}"""
 
-        val primaryEnvelope = """{"code":200,"data":"${encryptAesEcb(plain, ts, OfficialApiSignature.SECRET)}"}"""
+        val primaryEnvelope = """{"code":200,"data":"${encryptOfficialResponse(plain, ts, OfficialApiSignature.SECRET)}"}"""
         assertEquals(plain, decryptComicReadEnvelope(primaryEnvelope, ts))
 
-        val fallbackEnvelope = """{"code":200,"data":"${encryptAesEcb(plain, ts, OfficialApiSignature.FALLBACK_SECRET)}"}"""
+        val fallbackEnvelope = """{"code":200,"data":"${encryptOfficialResponse(plain, ts, OfficialApiSignature.FALLBACK_SECRET)}"}"""
         assertEquals(plain, decryptComicReadEnvelope(fallbackEnvelope, ts))
 
         val errorEnvelope = """{"code":500,"data":""}"""
@@ -179,15 +175,5 @@ class EmbeddedComicReadFallbackTest {
         assertEquals(false, routing.publishIfCurrent(1L, "www.cdngwc.net", "www.cdnutc.cc"))
         assertNull(routing.preferredHostOrNull())
         assertEquals(false, routing.hasPreferredFor("www.cdnutc.cc"))
-    }
-
-    private fun encryptAesEcb(plain: String, timestamp: String, secret: String): String {
-        val md5 = MessageDigest.getInstance("MD5")
-            .digest((timestamp + secret).toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        val key = SecretKeySpec(md5.toByteArray(StandardCharsets.UTF_8), "AES")
-        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-        cipher.init(Cipher.ENCRYPT_MODE, key)
-        return Base64.getEncoder().encodeToString(cipher.doFinal(plain.toByteArray(StandardCharsets.UTF_8)))
     }
 }

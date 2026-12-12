@@ -1,6 +1,6 @@
 package com.par9uet.jm.network
 
-import com.par9uet.jm.core.network.OfficialApiSignature
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
 import okhttp3.Cookie
@@ -16,12 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.UnknownHostException
 import java.time.Duration
-import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
-import javax.crypto.spec.SecretKeySpec
 
 class LanguageAwareJmApiClientTest {
     @Test
@@ -127,12 +124,9 @@ class LanguageAwareJmApiClientTest {
             sentLanguages += selected
             val title = if (selected == "CN") "漫画标题" else "漫畫標題"
             val timestamp = requireNotNull(request.header("Tokenparam")).substringBefore(',')
-            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-            cipher.init(Cipher.ENCRYPT_MODE,
-                SecretKeySpec(OfficialApiSignature.token(timestamp).toByteArray(), "AES"))
             val id = request.url.queryParameter("id")
             val payload = """{"id":"$id","name":"$title","author":[],"tags":[],"series":[],"related_list":[]}"""
-            val encoded = Base64.getEncoder().encodeToString(cipher.doFinal(payload.toByteArray()))
+            val encoded = encryptOfficialResponse(payload, timestamp)
             onResponse(selected)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"code":200,"data":"$encoded"}""".toResponseBody("application/json".toMediaType()))

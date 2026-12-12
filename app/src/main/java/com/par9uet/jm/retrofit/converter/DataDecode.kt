@@ -4,11 +4,13 @@ package com.par9uet.jm.retrofit.converter
 
 import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import java.security.GeneralSecurityException
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 internal fun decryptData(str: String): String {
-    val encryptedBytes = android.util.Base64.decode(str, android.util.Base64.DEFAULT)
+    // The API may wrap Base64 lines. Use the same decoder in Android and JVM tests.
+    val encryptedBytes = Base64.getMimeDecoder().decode(str)
     var lastError: GeneralSecurityException? = null
     for (decryptKey in PublicApiSignature.responseKeys) {
         try {
