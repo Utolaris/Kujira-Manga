@@ -9,6 +9,7 @@ import coil.decode.DecodeResult
 import coil.decode.ImageSource
 import coil.fetch.Fetcher
 import coil.fetch.SourceResult
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.Options
 import okio.FileSystem
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -55,7 +57,12 @@ import coil.decode.DataSource
 import coil.request.SuccessResult
 import com.par9uet.jm.coil.CoverImageHostResolver
 import com.par9uet.jm.coil.jmCoverCacheKey
+import com.par9uet.jm.core.concurrent.ForegroundWork
+import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.components.CoverCrossfadeImage
+import com.par9uet.jm.ui.components.CoverPipelineEnvironment
+import com.par9uet.jm.ui.components.LocalCoverPipelineEnvironment
+import com.par9uet.jm.ui.components.PrefetchGridCovers
 import com.par9uet.jm.ui.components.JmCoverImage
 import com.par9uet.jm.ui.components.CoverViewportItem
 import com.par9uet.jm.ui.components.LocalCoverWorkActive
@@ -63,6 +70,7 @@ import com.par9uet.jm.ui.components.LocalComicGridScrolling
 import com.par9uet.jm.ui.components.isCoverPageVisible
 import com.par9uet.jm.ui.components.rememberCoverViewport
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -236,6 +244,48 @@ class CoverWorkVisibilityTest {
     }
 
     private fun count(id: Int): Int = requests[jmCoverCacheKey(id)]?.get() ?: 0
+
+    @Test fun prefetchSkipsHeadersAndPlaceholdersAndFollowsSameSizeRefreshes() {
+        val warms = CopyOnWriteArrayList<ImageRequest>()
+        val imageLoader = ImageLoader.Builder(compose.activity).components {
+            add { chain ->
+                warms.add(chain.request)
+                SuccessResult(ColorDrawable(android.graphics.Color.RED), chain.request, DataSource.DISK)
+            }
+        }.build()
+        loader = imageLoader
+        val env = CoverPipelineEnvironment(
+            imageLoader, CoverImageHostResolver(knownHosts = listOf("covers.example")), 0, ForegroundWork(),
+        )
+        fun comics(offset: Int) = (1..24).map { id ->
+            val comic = Comic.create(id + offset, "title", emptyList())
+            when (id) {
+                7, 8 -> comic.copy(seriesId = (70 + offset).toString())
+                9 -> null
+                else -> comic
+            }
+        }
+        var snapshot by mutableStateOf(comics(0))
+        compose.setContent {
+            val state = rememberLazyGridState()
+            CompositionLocalProvider(LocalCoverPipelineEnvironment provides env) {
+                PrefetchGridCovers(state, snapshot, headerCount = 1)
+                LazyVerticalGrid(GridCells.Fixed(6), state = state, modifier = Modifier.size(240.dp, 90.dp)) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.height(20.dp)) }
+                    items(24) { Box(Modifier.height(100.dp)) }
+                }
+            }
+        }
+        compose.waitUntil(5_000) { warms.size >= 10 }
+        val expected = listOf(70) + (10..18)
+        assertEquals(expected.map(::jmCoverCacheKey), warms.map { it.memoryCacheKey?.key })
+        compose.runOnIdle { snapshot = comics(100) }
+        compose.waitUntil(5_000) { warms.size >= 20 }
+        assertEquals(expected.map { jmCoverCacheKey(100 + it) }, warms.drop(10).map { it.memoryCacheKey?.key })
+        assertTrue(warms.all {
+            it.networkCachePolicy == CachePolicy.DISABLED && it.diskCachePolicy == CachePolicy.READ_ONLY
+        })
+    }
 
     @Test fun denseGridTracksBothEdgesAfterLargeForwardAndReverseJumps() {
         showRetainedGrids(columns = 6, count = 96)
