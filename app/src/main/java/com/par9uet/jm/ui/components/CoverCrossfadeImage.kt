@@ -1,6 +1,7 @@
 package com.par9uet.jm.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -13,11 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -30,9 +29,6 @@ import coil.size.Precision
 import com.par9uet.jm.coil.CoverWorkGate
 import com.par9uet.jm.coil.CoverWorkGateParameter
 import com.par9uet.jm.ui.components.currentCoverImageLoader
-
-/** 封面加载未完成时的占位（透明，父级背景透出）。 */
-private val CoverPlaceholderPainter = ColorPainter(Color.Transparent)
 
 internal fun DataSource.isMemorySource(): Boolean =
     this == DataSource.MEMORY_CACHE || this == DataSource.MEMORY
@@ -58,80 +54,55 @@ internal fun CoverCrossfadeImage(
     skipAnimation: Boolean = false,
     isActive: Boolean = LocalCoverWorkActive.current,
 ) {
+    // An empty slot still measures the size resolver. No transparent draw or animator.
+    if (painter == null) {
+        Box(modifier)
+        return
+    }
     // A memory hit / detail handoff must draw in this frame, not after a LaunchedEffect.
-    if (skipAnimation && painter != null) {
+    if (skipAnimation) {
         Image(painter, contentDescription, modifier, contentScale = contentScale)
         return
     }
     var underPainter by remember { mutableStateOf<Painter?>(null) }
     var currentPainter by remember { mutableStateOf<Painter?>(null) }
-    val fadeIn = remember { Animatable(1f) }
+    var fade by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
 
-    LaunchedEffect(painter, skipAnimation, isActive) {
-        when {
-            painter == null -> {
-                underPainter = null
-                currentPainter = null
-            }
-            // Retained/offscreen pages settle once, without ticking an invisible animation or
-            // replaying it when the user returns. Already displayed content stays in place.
-            !isActive -> {
-                underPainter = null
-                currentPainter = painter
-                fadeIn.snapTo(1f)
-            }
-            // A quick hide/show can cancel the hidden effect before it settles. Finish the
-            // existing cover instead of leaving a cancelled fade at partial opacity.
-            currentPainter == painter -> {
-                underPainter = null
-                fadeIn.snapTo(1f)
-            }
-            else -> {
-                underPainter = currentPainter
-                currentPainter = painter
-                fadeIn.snapTo(0f)
-                fadeIn.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
-                if (currentPainter == painter) underPainter = null
-            }
+    LaunchedEffect(painter, isActive) {
+        if (!isActive || currentPainter == painter) {
+            // Settle a cancelled fade once. Returning to the page must not replay it.
+            currentPainter = painter
+        } else {
+            underPainter = currentPainter
+            currentPainter = painter
+            val animation = Animatable(0f)
+            fade = animation
+            animation.animateTo(1f, tween(durationMillis, easing = LinearOutSlowInEasing))
         }
+        underPainter = null
+        fade = null
     }
 
     Box(modifier) {
-        if (underPainter == null && currentPainter == null) {
-            Image(
-                painter = CoverPlaceholderPainter,
-                contentDescription = null,
-                contentScale = contentScale,
-                modifier = Modifier.matchParentSize(),
-            )
-        } else {
-            underPainter?.let { under ->
-                Image(
-                    painter = under,
-                    contentDescription = null,
-                    contentScale = contentScale,
-                    modifier = Modifier.matchParentSize(),
-                )
-            }
+        underPainter?.let { under ->
+            Image(under, null, Modifier.matchParentSize(), contentScale = contentScale)
         }
         currentPainter?.let { current ->
+            val animation = fade
+            val imageModifier = Modifier.matchParentSize()
             Image(
                 painter = current,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        alpha = fadeIn.value
-                        // A BitmapPainter emits one image draw. Modulating that draw keeps the
-                        // same fade without allocating a per-cover offscreen alpha buffer.
-                        // Arbitrary/animated painters retain group alpha for overlapping content.
-                        compositingStrategy = if (current is BitmapPainter) {
-                            CompositingStrategy.ModulateAlpha
-                        } else {
-                            CompositingStrategy.Auto
-                        }
-                    },
+                modifier = if (animation == null) imageModifier else imageModifier.graphicsLayer {
+                    alpha = animation.value
+                    // BitmapPainter draws once. Animated painters retain group alpha.
+                    compositingStrategy = if (current is BitmapPainter) {
+                        CompositingStrategy.ModulateAlpha
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                },
             )
         }
     }

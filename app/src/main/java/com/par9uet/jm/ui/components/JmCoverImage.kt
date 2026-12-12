@@ -2,7 +2,6 @@ package com.par9uet.jm.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,14 +61,8 @@ internal fun JmCoverImage(
     val activeResolver = resolver ?: sharedEnv?.resolver ?: getKoin().get()
     val pageActive = LocalCoverWorkActive.current
     val inViewport = LocalCoverInViewport.current
-    val scrolling = isScrolling || LocalComicGridScrolling.current()
-    val workGate = remember(comicId) {
-        CoverWorkGate(active = pageActive, visible = inViewport, scrolling = scrolling)
-    }
-    SideEffect { workGate.setVisibility(pageActive, inViewport, scrolling) }
-    val workVisible by workGate.changes.collectAsState(initial = workGate.isReady)
+    val workVisible = pageActive && inViewport
     val activeImageLoader = imageLoader ?: sharedEnv?.imageLoader ?: currentCoverImageLoader()
-    val scrollingState = rememberUpdatedState(scrolling)
     val networkGeneration = if (resolver == null && sharedEnv != null) {
         sharedEnv.networkGeneration
     } else {
@@ -85,6 +78,15 @@ internal fun JmCoverImage(
     val cacheKey = remember(comicId) { jmCoverCacheKey(comicId) }
     val displayGate = remember(comicId, candidateUrl) { CoverImageDisplayGate() }
     var requestFinished by remember(comicId, candidateUrl) { mutableStateOf(false) }
+    // Drop the scroll subscription once this request has painted. A new candidate or a
+    // pending network result still observes the next stop, without waking every cached card.
+    val loading = candidateUrl != null && !requestFinished
+    val scrolling = isScrolling || ((loading || displayGate.hasDeferred) && LocalComicGridScrolling.current())
+    val scrollingState = rememberUpdatedState(scrolling)
+    val workGate = remember(comicId) {
+        CoverWorkGate(active = pageActive, visible = inViewport, scrolling = scrolling)
+    }
+    SideEffect { workGate.setVisibility(pageActive, inViewport, scrolling) }
     // 网络恢复或 CDN 切换仍是同一本漫画：保留已显示封面，等新结果就绪再过渡。
     // 只有漫画身份变化才清空，避免回前台换候选地址时闪回透明占位。
     var displayedCover by remember(comicId) { mutableStateOf<DisplayedCover?>(null) }
@@ -177,18 +179,16 @@ internal fun JmCoverImage(
 
     val foregroundWork = sharedEnv?.foregroundWork
         ?: getKoin().get<com.par9uet.jm.coil.CoverImageLoaderHolder>().foregroundWork
-    SideEffect {
-        foregroundWork.update(workGate, pageActive && inViewport &&
-            (scrolling || (candidateUrl != null && !requestFinished)))
-    }
-    DisposableEffect(foregroundWork, workGate) {
-        onDispose { foregroundWork.update(workGate, false) }
+    if (workVisible && loading) {
+        DisposableEffect(foregroundWork, workGate) {
+            foregroundWork.update(workGate, true)
+            onDispose { foregroundWork.update(workGate, false) }
+        }
     }
 
-    // Reuse completed painters after a visibility change. Cached results may be published while
-    // scrolling; network results still wait for the fling to settle. No second request is needed.
-    LaunchedEffect(scrolling, workVisible, displayGate) {
-        if (workVisible) {
+    // Publication is synchronous. Only deferred results need a follow-up composition.
+    if (workVisible && displayGate.hasDeferred) {
+        SideEffect {
             displayGate.takeDeferredCover(scrolling)?.let { result ->
                 displayedCover = DisplayedCover(
                     result.painter,
@@ -275,7 +275,8 @@ internal data class CompletedCover(val painter: Painter, val dataSource: DataSou
 
 /** Retains the source so a cached result does not inherit the network-only scroll delay. */
 internal class CoverImageDisplayGate {
-    private var deferredCover: CompletedCover? = null
+    private var deferredCover by mutableStateOf<CompletedCover?>(null)
+    val hasDeferred: Boolean get() = deferredCover != null
 
     fun deferSuccess(painter: Painter, dataSource: DataSource = DataSource.NETWORK) {
         deferredCover = CompletedCover(painter, dataSource)

@@ -2,9 +2,7 @@ package com.par9uet.jm.coil
 
 import coil.decode.DataSource
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -27,9 +25,6 @@ internal class CoverWorkGate(active: Boolean = true, visible: Boolean = true, sc
     suspend fun awaitDecodeReady(allowWhileScrolling: Boolean = false) {
         visibility.first { it.decodeReady(allowWhileScrolling) }
     }
-
-    // UI observes only visibility boundaries, not scroll offsets.
-    val changes = visibility.map { it.ready }.distinctUntilChanged()
 }
 
 /**

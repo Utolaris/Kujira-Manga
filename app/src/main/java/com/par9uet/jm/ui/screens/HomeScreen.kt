@@ -48,6 +48,7 @@ import com.par9uet.jm.ui.components.Comic
 import com.par9uet.jm.ui.components.ComicSkeleton
 import com.par9uet.jm.ui.components.CoverViewportItem
 import com.par9uet.jm.ui.components.LocalComicGridScrolling
+import com.par9uet.jm.ui.components.rememberGridScrolling
 import com.par9uet.jm.ui.components.PrefetchGridCovers
 import com.par9uet.jm.ui.components.rememberCoverViewport
 import com.par9uet.jm.ui.components.adaptiveComicGridCells
@@ -138,7 +139,7 @@ internal fun HomeScreen(
         itemCount = comicList.size,
     )
     val coverViewport = rememberCoverViewport(gridState)
-    val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
+    val isGridScrolling = rememberGridScrolling(gridState)
     val pullDownModifier = Modifier.pullDownToAction(
         state = pullDownState,
         isAtTop = { !gridState.canScrollBackward },

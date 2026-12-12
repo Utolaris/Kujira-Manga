@@ -86,6 +86,7 @@ class CoverWorkVisibilityTest {
     @Test fun scrollBoundariesOnlyInvalidateTheCoverAndReleaseItsDeferredResult() {
         var scrolling by mutableStateOf(true)
         var containerCompositions = 0
+        var scrollReads = 0
         val completed = AtomicBoolean(false)
         val imageLoader = ImageLoader.Builder(compose.activity).components {
             add { chain ->
@@ -96,7 +97,12 @@ class CoverWorkVisibilityTest {
         loader = imageLoader
         val resolver = CoverImageHostResolver(knownHosts = listOf("covers.example"))
         compose.setContent {
-            val readScrolling = remember { { scrolling } }
+            val readScrolling = remember {
+                {
+                    scrollReads++
+                    scrolling
+                }
+            }
             SideEffect { containerCompositions++ }
             CompositionLocalProvider(LocalComicGridScrolling provides readScrolling) {
                 Box(Modifier.size(64.dp).background(Color.White)) {
@@ -117,9 +123,14 @@ class CoverWorkVisibilityTest {
         compose.waitForIdle()
         pixels = compose.onNodeWithTag("scroll-gated-cover").captureToImage().toPixelMap()
         assertEquals(Color.Red, pixels[pixels.width / 2, pixels.height / 2])
+        val settledReads = compose.runOnIdle { scrollReads }
+        assertTrue(settledReads > 0)
         compose.runOnIdle { scrolling = true }
         compose.waitForIdle()
-        compose.runOnIdle { assertEquals(initialCompositions, containerCompositions) }
+        compose.runOnIdle {
+            assertEquals(initialCompositions, containerCompositions)
+            assertEquals(settledReads, scrollReads)
+        }
     }
 
     @Test fun diskFileIsDecodedAndDisplayedDuringScrollingThroughProductionDecoder() {

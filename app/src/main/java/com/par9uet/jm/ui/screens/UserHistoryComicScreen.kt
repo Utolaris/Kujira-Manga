@@ -40,6 +40,7 @@ import com.par9uet.jm.ui.components.BackIconButton
 import com.par9uet.jm.ui.components.Comic
 import com.par9uet.jm.ui.components.ComicSkeleton
 import com.par9uet.jm.ui.components.LocalComicGridScrolling
+import com.par9uet.jm.ui.components.rememberGridScrolling
 import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.components.adaptiveComicGridCells
 import com.par9uet.jm.ui.components.comicGridMinCellSize
@@ -267,7 +268,7 @@ private fun HistoryComicGrid(
         key = "$ListPositionKeyHistory|remote",
         itemCount = state.items.size,
     )
-    val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
+    val isGridScrolling = rememberGridScrolling(gridState)
     CompositionLocalProvider(LocalComicGridScrolling provides isGridScrolling) {
         LazyVerticalGrid(
             state = gridState,

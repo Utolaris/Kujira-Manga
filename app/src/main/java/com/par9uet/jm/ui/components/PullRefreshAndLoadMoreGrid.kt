@@ -74,7 +74,7 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
     }
     // Paging 首次订阅、返回页面和重连也会进入 Loading；只有真实下拉才显示顶部转圈。
     val isRefreshing = userRefreshRequested && refreshState is LoadState.Loading
-    val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
+    val isGridScrolling = rememberGridScrolling(gridState)
     val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
             // 不要 fillMaxSize：在 heightIn(max) 父级里会把列表强行撑到上限，
