@@ -1,4 +1,4 @@
-package com.par9uet.jm.ui.navigation
+package com.par9uet.jm.ui.interaction
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.runtime.Composable

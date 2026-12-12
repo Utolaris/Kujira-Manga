@@ -101,7 +101,7 @@ fun LocalSettingScreen(
                 settingsViewModel = settingsViewModel,
                 onDismiss = { isOpenSettingSelectDialog = false }
             )
-            com.par9uet.jm.ui.glass.GlassConfirmDialog(
+            GlassConfirmDialog(
                 visible = showForceRefreshConfirm,
                 title = "强制刷新收藏夹",
                 message = "如果您认为收藏夹内容存在异常，可以执行此流程，这将会强制让收藏夹和远端对齐，本地的尚未同步的收藏漫画可能丢失。使用此功能将关闭本地收藏模式。",
@@ -122,7 +122,7 @@ fun LocalSettingScreen(
                 },
                 onDismiss = { showLocalModeHelp = false },
             )
-            com.par9uet.jm.ui.glass.GlassConfirmDialog(
+            GlassConfirmDialog(
                 visible = showExitLocalModeConfirm,
                 title = "切换到网络模式",
                 message = "将结束本地收藏模式，重新登录并同步本地收藏。同步期间可退出设置或将应用放到后台，但暂时不能修改收藏夹；完成后才切换到网络模式。本地收藏模式期间的历史观看会被远端覆盖。",

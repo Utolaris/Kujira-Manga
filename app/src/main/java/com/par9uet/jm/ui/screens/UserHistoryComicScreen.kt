@@ -1,6 +1,6 @@
 package com.par9uet.jm.ui.screens
 
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +45,6 @@ import com.par9uet.jm.ui.components.adaptiveComicGridCells
 import com.par9uet.jm.ui.components.comicGridMinCellSize
 import com.par9uet.jm.ui.glass.AppGlassTopBar
 import com.par9uet.jm.ui.glass.ChromeMode
-import com.par9uet.jm.ui.glass.GlassConfirmDialog
 import com.par9uet.jm.ui.glass.GlassTopBarModeTransition
 import com.par9uet.jm.ui.models.ListPositionKeyHistory
 import com.par9uet.jm.ui.interaction.rememberRestoringGridState

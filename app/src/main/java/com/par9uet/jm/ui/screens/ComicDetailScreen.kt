@@ -1,7 +1,7 @@
 package com.par9uet.jm.ui.screens
 
 import android.content.ClipData
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn

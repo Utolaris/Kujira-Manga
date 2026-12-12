@@ -7,6 +7,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.IntSize
 import com.par9uet.jm.data.models.Comic
 
+internal data class CoverOrigin(val bounds: Rect?, val background: ImageBitmap?, val viewport: IntSize,
+    val comicId: Int? = null, val sourcePageKey: String? = null)
+
 /** 封面入口传递真实屏幕矩形；组合根负责预置漫画、截图及导航。 */
 fun interface CoverNavigator {
     fun open(comic: Comic, bounds: Rect?, open: () -> Unit)

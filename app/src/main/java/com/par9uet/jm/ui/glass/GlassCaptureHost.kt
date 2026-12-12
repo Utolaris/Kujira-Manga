@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.glass
 
+import com.par9uet.jm.ui.theme.LocalGlassAppearance
 import android.content.Context
 import android.graphics.Canvas
 import android.os.Build

@@ -3,7 +3,6 @@ package com.par9uet.jm.ui.glass
 import com.par9uet.jm.data.models.GlassAppearance
 import com.par9uet.jm.data.models.GlassEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -12,11 +11,6 @@ enum class GlassBackdropMode {
     Blur,
     Frosted,
 }
-
-/**
- * 全局材质选择与独立强度，由 AppTheme 提供并由每个 GlassCaptureHost 向内部组合传递。
- */
-val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 
 /** 按全局水平解析出实际模糊半径：50 → 基准值，0 → 无模糊，100 → 两倍。 */
 fun blurRadiusForLevel(level: Int, base: Dp = GlassMaterialStyle.DefaultBlurRadius): Dp {

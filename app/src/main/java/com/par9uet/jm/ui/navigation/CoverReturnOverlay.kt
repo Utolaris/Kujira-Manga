@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.navigation
 
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing

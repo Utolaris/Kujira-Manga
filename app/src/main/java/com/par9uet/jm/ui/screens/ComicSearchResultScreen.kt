@@ -1,7 +1,7 @@
 package com.par9uet.jm.ui.screens
 
 import android.net.Uri
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box

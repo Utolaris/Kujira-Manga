@@ -11,7 +11,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import com.par9uet.jm.ui.glass.LocalGlassAppearance
+import com.par9uet.jm.ui.theme.LocalGlassAppearance
 import com.par9uet.jm.ui.glass.GlassMaterialStyle
 import com.par9uet.jm.ui.glass.withAppearance
 import com.par9uet.jm.ui.glass.GlassImageEffectCache

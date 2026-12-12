@@ -1,4 +1,4 @@
-package com.par9uet.jm.ui.interaction
+package com.par9uet.jm.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
+import com.par9uet.jm.ui.interaction.PullDownActionPhase
+import com.par9uet.jm.ui.interaction.PullDownActionState
 
 /**
  * The one spec shared by the pill's grow and its retract, so entering and leaving the pull state

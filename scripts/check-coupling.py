@@ -19,7 +19,7 @@
 用法：
   python3 scripts/check-coupling.py                 # 全量耦合表 + 模块环摘要
   python3 scripts/check-coupling.py ui/screens      # 只看指定模块的出边/入边明细
-  python3 scripts/check-coupling.py --strict-cycles # 若出现未登记模块环则返回非零退出码
+  python3 scripts/check-coupling.py --strict-cycles # 若出现模块环则返回非零退出码
 """
 import os
 import re
@@ -45,25 +45,6 @@ SINGLE = {
     ("favorites", "data"), ("favorites", "model"), ("favorites", "sync"),
     ("favorites", "usecase"), ("favorites", "presentation"),
     ("core", "model"), ("core", "network"), ("data", "comic"), ("repository", "impl"),
-}
-
-# 已在 ARCHITECTURE.md 中明确说明并登记的同层/子包内部强连通分量及允许的组内依赖边（禁止新增其他环或组内新边）
-KNOWN_DOCUMENTED_CYCLES = {
-    frozenset({"ui/components", "ui/glass", "ui/interaction", "ui/navigation", "ui/theme"}): frozenset({
-        ("ui/components", "ui/glass"),
-        ("ui/components", "ui/interaction"),
-        ("ui/components", "ui/navigation"),
-        ("ui/components", "ui/theme"),
-        ("ui/glass", "ui/components"),
-        ("ui/glass", "ui/interaction"),
-        ("ui/glass", "ui/navigation"),
-        ("ui/glass", "ui/theme"),
-        ("ui/interaction", "ui/glass"),
-        ("ui/interaction", "ui/navigation"),
-        ("ui/navigation", "ui/interaction"),
-        ("ui/theme", "ui/glass"),
-        ("ui/theme", "ui/interaction"),
-    }),
 }
 
 IMPORT_RE = re.compile(r"^\s*import\s+(com\.par9uet\.jm\.[A-Za-z0-9_.]+)\s*$")
@@ -268,28 +249,19 @@ def find_cycles(imports, all_modules):
     return cycles
 
 
-def check_strict_cycles(imports, cycles, known_cycles=KNOWN_DOCUMENTED_CYCLES):
-    unexpected_sccs = []
-    unexpected_edges = []
-    for comp in cycles:
-        group = frozenset(comp)
-        if group not in known_cycles:
-            unexpected_sccs.append(comp)
-            continue
-        allowed_edges = known_cycles[group]
-        for src in sorted(group):
-            for dst in sorted(imports.get(src, ())):
-                if dst in group and (src, dst) not in allowed_edges:
-                    unexpected_edges.append((src, dst))
-    return unexpected_sccs, unexpected_edges
-
-
 def main():
     imports, dependents, files, lines = scan()
     args = sys.argv[1:]
     strict_cycles = "--strict-cycles" in args
     positional = [a for a in args if not a.startswith("-")]
     target = positional[0] if positional else None
+
+    cycles = find_cycles(imports, set(files))
+    if strict_cycles and cycles:
+        print("发现模块循环依赖：")
+        for group in cycles:
+            print("  -", ", ".join(group))
+        sys.exit(1)
 
     if target:
         print(f"[{target}]  files={files.get(target, 0)} lines={lines.get(target, 0)}"
@@ -300,23 +272,8 @@ def main():
         print(f"    Ca={len(srcs)}: {srcs}")
         return
 
-    cycles = find_cycles(imports, set(lines))
-    unexpected_sccs, unexpected_edges = check_strict_cycles(imports, cycles)
     if strict_cycles:
-        if unexpected_sccs or unexpected_edges:
-            if unexpected_sccs:
-                print("发现未登记的模块循环依赖：")
-                for c in unexpected_sccs:
-                    print("  -", " <-> ".join(c))
-            if unexpected_edges:
-                print("发现已登记模块环内新增未登记依赖边：")
-                for src, dst in unexpected_edges:
-                    print(f"  - {src} -> {dst}")
-            sys.exit(1)
-        print(
-            f"模块环检查通过（已登记强连通分量 {len(cycles)} 个，"
-            f"新增强连通分量 0 个，组内新增依赖边 0 条）"
-        )
+        print("模块环检查通过（0 个强连通模块环）")
         return
 
     rows = []
@@ -334,16 +291,8 @@ def main():
     print(f"\n合计 {total_files} 个 Kotlin 文件 / {total_lines} 行")
     if cycles:
         print(f"强连通模块环 ({len(cycles)}):")
-        unexpected_edge_set = set(unexpected_edges)
-        for c in cycles:
-            group = frozenset(c)
-            if group not in KNOWN_DOCUMENTED_CYCLES:
-                tag = " [未登记!]"
-            elif any(s in group and d in group for s, d in unexpected_edge_set):
-                tag = " [组内有新增未登记边!]"
-            else:
-                tag = " [已登记]"
-            print("  -", " <-> ".join(c) + tag)
+        for group in cycles:
+            print("  -", ", ".join(group))
 
 
 if __name__ == "__main__":

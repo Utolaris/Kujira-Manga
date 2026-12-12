@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.glass
 
+import com.par9uet.jm.ui.theme.LocalGlassAppearance
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.background

@@ -1,6 +1,6 @@
 package com.par9uet.jm.ui.glass
 
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateInt

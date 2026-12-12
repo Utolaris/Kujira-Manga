@@ -7,8 +7,6 @@ import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,21 +14,11 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.absolutePadding
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import com.par9uet.jm.ui.components.MotionTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,7 +29,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 
 /**
  * 玻璃弹窗的默认几何。
@@ -195,80 +183,6 @@ fun GlassModal(
                     surfaceScale = surfaceScale,
                 ) {
                     surface()
-                }
-            }
-        }
-    }
-}
-
-/** Canonical glass confirmation layout used by destructive-action confirmations. */
-@Composable
-fun GlassConfirmDialog(
-    visible: Boolean,
-    title: String,
-    message: String,
-    confirmText: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-    surfaceId: String = "glass-confirm-dialog",
-    dismissText: String = "取消",
-    destructive: Boolean = false,
-) {
-    GlassModal(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        // 手机保持原先 420dp 上限；平板交给 GlassModal 的整屏 3/4。
-        modifier = modifier.then(
-            if (LocalTabletLayoutEnabled.current) {
-                Modifier
-            } else {
-                Modifier.widthIn(max = 420.dp)
-            }
-        ),
-        surfaceId = surfaceId,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 44.dp),
-                ) {
-                    Text(dismissText)
-                }
-                TextButton(
-                    onClick = onConfirm,
-                    modifier = Modifier.heightIn(min = 44.dp),
-                    colors = if (destructive) {
-                        ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        )
-                    } else {
-                        ButtonDefaults.textButtonColors()
-                    },
-                ) {
-                    Text(confirmText)
                 }
             }
         }

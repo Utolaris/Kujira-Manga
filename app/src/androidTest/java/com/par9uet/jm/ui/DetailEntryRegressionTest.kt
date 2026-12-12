@@ -26,7 +26,7 @@ import com.par9uet.jm.ui.glass.GlassModal
 import com.par9uet.jm.ui.interaction.*
 import com.par9uet.jm.ui.models.DetailEntryControl
 import com.par9uet.jm.ui.models.LocalDetailEntry
-import com.par9uet.jm.ui.navigation.CoverOrigin
+import com.par9uet.jm.ui.models.CoverOrigin
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.theme.LocalExtendedColors
 import com.par9uet.jm.ui.theme.extendedColorSchemeFor

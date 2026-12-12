@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.navigation
 
+import com.par9uet.jm.ui.models.CoverOrigin
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -8,7 +9,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -29,9 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-
-internal data class CoverOrigin(val bounds: Rect?, val background: ImageBitmap?, val viewport: IntSize,
-    val comicId: Int? = null, val sourcePageKey: String? = null)
 
 /** 截图只在用户点击封面时产生；条目销毁即释放，不保存在 SavedState 或磁盘。 */
 internal class CoverOrigins {

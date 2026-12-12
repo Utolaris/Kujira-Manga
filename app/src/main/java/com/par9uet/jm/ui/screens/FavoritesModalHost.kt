@@ -51,7 +51,6 @@ import com.par9uet.jm.favorites.model.FavoritesModal
 import com.par9uet.jm.favorites.model.FavoritesFilterPreview
 import com.par9uet.jm.favorites.presentation.FavoritesViewModel
 import com.par9uet.jm.core.network.NetworkErrorKind
-import com.par9uet.jm.ui.glass.GlassConfirmDialog
 import com.par9uet.jm.ui.glass.GlassModal
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 

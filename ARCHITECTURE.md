@@ -6,7 +6,7 @@
 > 本文描述**当前代码的真实状态**，与代码不符视为文档缺陷，应直接修正。
 > 自动化门禁：
 > - 边界断言：`./run-unit-tests.sh`（核心规则见 `ArchitectureBoundaryTest.kt`，同时扫描 `import` 与非注释 FQN）
-> - 模块耦合与环门禁：`python3 scripts/check-coupling.py --strict-cycles`
+> - 模块耦合与环门禁（无白名单）：`python3 scripts/check-coupling.py --strict-cycles`
 
 ## 层级
 
@@ -44,6 +44,7 @@ data/ repository/ retrofit/   历史命名保留
 
 具体禁止项以 `ArchitectureBoundaryTest.kt` 为准，核心原则如下：
 
+- **UI 依赖方向**：`models` 保存转场数据，`interaction` 处理手势与返回，`theme` 提供外观环境值。导航和主题可用交互，玻璃渲染可用导航、主题和交互。下拉搜索提示归组件，确认对话框由 screens 在 overlay 中组合。
 - **UI 隔离**：`ui` 整体禁 `database` / `retrofit.model` / `favorites.data`；`ui/screens` 禁 `cache` / `network` / `storage` / `download.export` 及 `getKoin` / `koinInject`（依赖只能来自 ViewModel 或 `App` 组合根）；`ui/components` 禁 `ui.viewModel` 及所有 L3/L4 领域包；`ui/components`、`ui/glass` 禁 `ui.screens`。
 - **L2 不反向依赖 L1 组合层**：`ui/viewModel`、`favorites/presentation`、`favorites/sync`、`session` 禁 `ui.interaction` / `ui.haptics` / `ui.components` / `ui.glass` / `ui.screens`。`ui/models` 是纯数据 + 环境值子包，允许 L2 引用其中的位置数据。
 - **仓库契约领域化**：`ComicRepository`、`RemoteSettingRepository` 公开接口禁 `retrofit`，只返回领域模型；响应映射归 `repository/impl`。

@@ -59,7 +59,7 @@ import com.par9uet.jm.favorites.presentation.FavoritesViewModel
 import com.par9uet.jm.ui.interaction.ScrollAwareNavigationState
 import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.screens.TabletLayoutMinWidth
-import com.par9uet.jm.ui.interaction.PullDownSearchIndicator
+import com.par9uet.jm.ui.components.PullDownSearchIndicator
 import com.par9uet.jm.ui.interaction.rememberPullDownActionState
 import com.par9uet.jm.session.SessionReadiness
 import com.par9uet.jm.ui.navigation.MainTab

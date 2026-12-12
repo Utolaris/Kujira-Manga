@@ -46,8 +46,7 @@ import com.par9uet.jm.ui.models.LocalDetailMotion
 import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
 import com.par9uet.jm.ui.models.LocalCoverReturnHost
 import com.par9uet.jm.ui.models.CoverReturnFrame
-import com.par9uet.jm.ui.navigation.CoverOrigin
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.models.CoverOrigin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

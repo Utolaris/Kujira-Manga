@@ -1,6 +1,6 @@
 package com.par9uet.jm.ui.screens.downloadScreen
 
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -61,7 +61,7 @@ import com.par9uet.jm.ui.components.BackIconButton
 import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.glass.AppGlassTopBar
 import com.par9uet.jm.ui.glass.ChromeMode
-import com.par9uet.jm.ui.glass.GlassConfirmDialog
+import com.par9uet.jm.ui.screens.GlassConfirmDialog
 import com.par9uet.jm.ui.glass.GlassTopBarModeTransition
 import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.navigation.LocalMainNavController

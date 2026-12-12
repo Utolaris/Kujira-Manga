@@ -2,7 +2,7 @@ package com.par9uet.jm.ui.screens.readScreen
 import com.par9uet.jm.ui.components.ReimuLoadingIndicator
 
 import android.app.Activity
-import com.par9uet.jm.ui.navigation.HierarchicalBackHandler
+import com.par9uet.jm.ui.interaction.HierarchicalBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.tween

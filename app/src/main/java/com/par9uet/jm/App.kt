@@ -473,7 +473,7 @@ private fun MainAppContent(
             },
             overlayContent = {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    com.par9uet.jm.ui.glass.GlassConfirmDialog(
+                    com.par9uet.jm.ui.screens.GlassConfirmDialog(
                         visible = nightLocalModePromptAccountId != null,
                         title = "登录态频繁失效",
                         message = "夜间风控可能导致登录被踢。可切换到本地收藏模式，继续使用收藏与历史（仅存本地）。",
@@ -507,7 +507,7 @@ private fun MainAppContent(
                     }
 
                     if (pendingRelease != null && !showNsfwDialog && !tabletPromptPending) {
-                        com.par9uet.jm.ui.glass.GlassConfirmDialog(
+                        com.par9uet.jm.ui.screens.GlassConfirmDialog(
                             visible = true,
                             title = "发现新版本",
                             message = "当前 ${BuildConfig.VERSION_NAME}，最新为 ${pendingRelease.version}。是否前往下载更新？",

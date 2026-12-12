@@ -17,9 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.par9uet.jm.data.models.COLOR_PALETTE_PRESET_MONET
+import com.par9uet.jm.data.models.GlassAppearance
 import com.par9uet.jm.storage.AppearancePreferences
 import com.par9uet.jm.ui.interaction.ProvideScrollEdgeFeedback
 import org.koin.compose.getKoin
+
+/**
+ * 全局材质选择与独立强度，由 AppTheme 提供并由每个 GlassCaptureHost 向内部组合传递。
+ */
+val LocalGlassAppearance = staticCompositionLocalOf { GlassAppearance() }
 
 val LocalExtendedColors = staticCompositionLocalOf<ExtendedColorScheme> {
     error("No extended color scheme provided")
@@ -82,7 +88,7 @@ fun AppTheme(
 
     CompositionLocalProvider(
         LocalExtendedColors provides extendedColorScheme,
-        com.par9uet.jm.ui.glass.LocalGlassAppearance provides glassAppearance,
+        LocalGlassAppearance provides glassAppearance,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
