@@ -17,7 +17,7 @@ import okhttp3.Request
  * 取值由用户设置决定（默认简体），见 [EmbeddedRequestLanguageProvider]。
  *
  * 合法取值的定义放在 `data.models`（与 UI 候选列表同源），**这里不做校验**：
- * `network` 层不得依赖 `data.*`（见 `ArchitectureBoundaryTest`），所以合法性由组合根
+ * `network` 层不得依赖 `data.*`（见 `scripts/check-coupling.py`），所以合法性由组合根
  * （`di/ComicModule.kt` 绑定 provider 时读 LocalSettingManager，它已经收口过）保证。
  * 拿不到取值就整个不补 `lang` —— 这正是 SDK 原本的行为，比发一个空值安全。
  */

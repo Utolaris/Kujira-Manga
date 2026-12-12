@@ -5,8 +5,9 @@
 
 > 本文描述**当前代码的真实状态**，与代码不符视为文档缺陷，应直接修正。
 > 自动化门禁：
-> - 边界断言：`./run-unit-tests.sh`（核心规则见 `ArchitectureBoundaryTest.kt`，同时扫描 `import` 与非注释 FQN）
-> - 模块耦合与环门禁（无白名单）：`python3 scripts/check-coupling.py --strict-cycles`
+> - `./run-unit-tests.sh` 与 Gradle Test 任务均执行 `:app:checkArchitecture`。
+> - 无 Android 环境时运行 `python3 scripts/check-coupling.py --strict-cycles --boundaries`。
+> - [维护记录与任务池](docs/architecture-work.md) 包含状态所有权和迁移决策。
 
 ## 层级
 
@@ -19,6 +20,30 @@
 | Shared Contract | 无行为的稳定 DTO，可被各层依赖 | `core/model`、`core/network` 契约、`data/models`、`dinner/model`、`notification/model`、`favorites/model`、`reader/ReaderImageModels`、`download/model` |
 
 依赖方向严格为 `L1 -> L2 -> L3 -> L4`。L3 之间、L4 之间不得为方便横向调用；需要组合提升到 L3，需要决定顺序提升到 L2。`di` 是组合根，可引用所有层但不得承载业务判断；跨域适配器归 `di`，领域包只依赖端口。
+
+## 依赖图
+
+`python3 scripts/check-coupling.py --dot` 输出全量 Graphviz 图，箭头由使用方指向被引用模块，边上数字为引用次数。传入 `ui/screens` 等模块名可查看直接上下游。按一级包和 SINGLE 中的二级包统计。根包三个入口合为一个模块，排除生成的 R 和 BuildConfig。检查范围是主源码下的 Kotlin import、全限定引用和字符串插值内的表达式。Koin 运行时解析和反射依赖由集成测试覆盖相应路径。
+
+```mermaid
+flowchart TD
+    Screens[页面] --> VM[ViewModel]
+    Screens --> Components[组件]
+    Components --> Glass[玻璃渲染]
+    Glass --> Navigation[导航]
+    Glass --> Theme[主题]
+    Theme --> Interaction[交互]
+    Navigation --> Interaction
+    VM --> Repo[仓库契约]
+    VM --> Reader[ReaderPagePipeline]
+    Pipeline[阅读协调器] --> Reader
+    Pipeline --> Loader[源文件加载]
+    Loader --> Disk[阅读磁盘缓存]
+    Impl[仓库实现] --> Repo
+    Impl --> SDK[内置数据源]
+    SDK --> Network[网络设施]
+    Impl --> Service[Retrofit 服务契约]
+```
 
 ## 目录约定
 
@@ -42,7 +67,7 @@ data/ repository/ retrofit/   历史命名保留
 
 ## 核心边界规则
 
-具体禁止项以 `ArchitectureBoundaryTest.kt` 为准，核心原则如下：
+具体禁止项以 `scripts/check-coupling.py` 的 RULES 为准，核心原则如下：
 
 - **UI 依赖方向**：`models` 保存转场数据，`interaction` 处理手势与返回，`theme` 提供外观环境值。导航和主题可用交互，玻璃渲染可用导航、主题和交互。下拉搜索提示归组件，确认对话框由 screens 在 overlay 中组合。
 - **UI 隔离**：`ui` 整体禁 `database` / `retrofit.model` / `favorites.data`；`ui/screens` 禁 `cache` / `network` / `storage` / `download.export` 及 `getKoin` / `koinInject`（依赖只能来自 ViewModel 或 `App` 组合根）；`ui/components` 禁 `ui.viewModel` 及所有 L3/L4 领域包；`ui/components`、`ui/glass` 禁 `ui.screens`。

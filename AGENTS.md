@@ -9,7 +9,7 @@
 ## 构建与验证
 
 - 本机已将 `JAVA_HOME` 配置为 **Eclipse Temurin 21**，执行脚本或 `./gradlew` 时无需再手动写 `JAVA_HOME=...`；SDK 路径放 `local.properties`。
-- 改代码后直接运行 `./run-unit-tests.sh`（内置 `scripts/check-coupling.py --strict-cycles` 引用与模块环检查、`:app:testDebugUnitTest` 单元测试，全量模式下同步编译 `:app:compileDebugAndroidTestKotlin`）。
+- 改代码后直接运行 `./run-unit-tests.sh`（内置 `:app:checkArchitecture` 引用与模块环检查，需 Python 3、`:app:testDebugUnitTest` 单元测试，全量模式下同步编译 `:app:compileDebugAndroidTestKotlin`）。
 - 只跑单个测试类或用例时传 `./run-unit-tests.sh --tests "<模式>"`。
 - **只有用户明确要求，才能进行真机测试。** 未验证的部分如实说明。
 - 用户要求真机测试时，用 `./scripts/android test-class <FQCN>`，按 [真机测试说明](docs/instrumented-tests.md) 判定结果。

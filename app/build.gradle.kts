@@ -135,7 +135,17 @@ android {
     }
 }
 
-composeCompiler {}
+// Keep the standalone scanner and Gradle tests on the same dependency rules.
+val checkArchitecture by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Check package boundaries and dependency cycles in the main Kotlin sources."
+    workingDir(rootDir)
+    commandLine("python3", "scripts/check-coupling.py", "--strict-cycles", "--boundaries")
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(checkArchitecture)
+}
 
 ksp {
     // Room: keep KSP incremental; emit Kotlin to avoid Java stub/descriptor detours.

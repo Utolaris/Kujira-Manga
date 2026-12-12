@@ -117,4 +117,4 @@ adb shell appops get kujira.manga.debug | grep 10021
 - 整套不发起真实网络请求，飞行模式也能跑。
 - PDF/SAF 用例依赖 debug 变体 Provider `kujira.manga.debug.test.cache-documents`（`app/src/debug/AndroidManifest.xml`），release 上不存在。
 
-静态 import 边界由 JVM 的 `ArchitectureBoundaryTest` 负责；这里只测运行时行为。
+静态引用边界由 `:app:checkArchitecture` 负责；这里只测运行时行为。

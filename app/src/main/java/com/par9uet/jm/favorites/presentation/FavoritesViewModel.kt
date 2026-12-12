@@ -35,6 +35,8 @@ import com.par9uet.jm.favorites.usecase.UncollectFavorites
 import com.par9uet.jm.storage.ContentPreferences
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.network.NetWorkResult
+import com.par9uet.jm.ui.models.ListPositionMemory
+import com.par9uet.jm.ui.models.ListPositionKeyFavorites
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,7 +73,7 @@ class FavoritesViewModel(
     private val localMode: ConnectionModeStatus,
     private val localModeExitScheduler: LocalModeExitScheduler,
     private val localFavoriteOperationGate: LocalFavoriteOperationGate,
-    private val listPositionMemory: com.par9uet.jm.ui.models.ListPositionMemory,
+    private val listPositionMemory: ListPositionMemory,
     private val pendingChanges: PendingFavoriteChanges,
     private val loadFavoriteFolderChoices: LoadFavoriteFolderChoices,
 ) : ViewModel() {
@@ -111,7 +113,7 @@ class FavoritesViewModel(
             accountIdFlow.distinctUntilChanged().collect {
                 // 账号（或会话代际）变化：所有文件夹的保存位置一起作废，
                 // 新的列表从顶部开始——位置本身由全局记录维护。
-                listPositionMemory.clearPrefix("${com.par9uet.jm.ui.models.ListPositionKeyFavorites}|")
+                listPositionMemory.clearPrefix("$ListPositionKeyFavorites|")
                 _uiState.update { state ->
                     state.copy(
                         selectedFolderId = 0,

@@ -15,7 +15,7 @@ usage() {
 用法：./run-unit-tests.sh [Gradle 参数...]
 
 自动使用当前环境的 Temurin 21（经 scripts/jdk-guard.sh 校验），依次执行：
-  1. python3 scripts/check-coupling.py --strict-cycles   # 跨层引用与模块环检查
+  1. :app:checkArchitecture  # Python 3 跨层引用与模块环检查
   2. ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin [Gradle 参数...]
      （传入 --tests 时仅执行 :app:testDebugUnitTest）
 
@@ -35,8 +35,6 @@ fi
 source "$ROOT_DIR/scripts/jdk-guard.sh"
 require_gradle_jdk
 
-python3 "$ROOT_DIR/scripts/check-coupling.py" --strict-cycles
-
 has_tests_filter=0
 for arg in "$@"; do
   if [ "$arg" = "--tests" ] || [[ "$arg" == --tests=* ]]; then
@@ -46,7 +44,7 @@ for arg in "$@"; do
 done
 
 if [ "$has_tests_filter" -eq 1 ]; then
-  exec ./gradlew :app:testDebugUnitTest "$@"
+  exec ./gradlew :app:checkArchitecture :app:testDebugUnitTest "$@"
 else
-  exec ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin ${1+"$@"}
+  exec ./gradlew :app:checkArchitecture :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin ${1+"$@"}
 fi

@@ -37,6 +37,60 @@ class CheckCouplingTest(unittest.TestCase):
 
         self.assertEqual({"core": 1}, dict(imports.get("ui/screens", {})))
 
+    def test_import_alias_wildcard_and_interpolation_use_one_policy(self):
+        source = '''
+            package com.par9uet.jm.ui.screens
+            import com.par9uet.jm.storage.LocalSettingManager as Preferences
+            import org.koin.compose.*
+            val literal = "com.par9uet.jm.storage.LocalSettingManager"
+            val nested = """${com.par9uet.jm.database.AppDatabase.get()}"""
+            val outside = com.par9uet.jm.network.DohManager::class
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "ui/screens/Card.kt"
+            path.parent.mkdir(parents=True)
+            path.write_text(source, encoding="utf-8")
+            violations = []
+            imports, _, _, _ = check_coupling.scan(root, violations)
+            problems = [v.split(": ")[-1] for v in violations if v.startswith("ui/screens/Card.kt:")]
+        self.assertEqual(["com.par9uet.jm.storage.LocalSettingManager", "org.koin.compose.*",
+                          "com.par9uet.jm.database.AppDatabase.get", "com.par9uet.jm.network.DohManager"], problems)
+        self.assertEqual({"storage": 1, "database": 1, "network": 1}, dict(imports["ui/screens"]))
+
+    def test_allowances_do_not_exempt_other_symbols_or_similar_names(self):
+        rules = list(check_coupling.rules_for("retrofit/Retrofit.kt"))
+        self.assertFalse(check_coupling.forbidden_reference("com.par9uet.jm.network.applyHttpLogging", rules))
+        for symbol in ("applyHttpLoggingUnsafe", "EmbeddedClientManager", "*"):
+            self.assertTrue(check_coupling.forbidden_reference("com.par9uet.jm.network." + symbol, rules))
+        rules = list(check_coupling.rules_for("favorites/presentation/Model.kt"))
+        self.assertFalse(check_coupling.forbidden_reference("com.par9uet.jm.ui.models.ListPositionMemory", rules))
+        self.assertTrue(check_coupling.forbidden_reference("com.par9uet.jm.ui.components.Card", rules))
+
+    def test_root_entries_are_one_module_and_generated_symbols_do_not_form_cycles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ui").mkdir()
+            (root / "App.kt").write_text("import com.par9uet.jm.ui.Screen\n", encoding="utf-8")
+            (root / "MainActivity.kt").write_text("import com.par9uet.jm.R\n", encoding="utf-8")
+            screen = root / "ui/Screen.kt"
+            screen.write_text("import com.par9uet.jm.BuildConfig\n", encoding="utf-8")
+            imports, _, files, _ = check_coupling.scan(root)
+            self.assertEqual({"(root)": 2, "ui": 1}, dict(files))
+            self.assertEqual([], check_coupling.find_cycles(imports, set(files)))
+            screen.write_text("import com.par9uet.jm.MainActivity\n", encoding="utf-8")
+            imports, _, files, _ = check_coupling.scan(root)
+            self.assertEqual([["(root)", "ui"]], check_coupling.find_cycles(imports, set(files)))
+
+    def test_deleted_rules_and_package_drift_are_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Moved.kt").write_text("package com.par9uet.jm.ui.screens\n", encoding="utf-8")
+            violations = []
+            check_coupling.scan(root, violations)
+        self.assertTrue(any(v.startswith("Moved.kt:") for v in violations))
+        self.assertTrue(any(v.endswith(": repository/ComicRepository.kt") for v in violations))
+
     def test_cycles_are_rejected_even_for_former_exceptions(self):
         for parent, child in (
             ("retrofit", "retrofit/converter"),
