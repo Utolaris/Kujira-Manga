@@ -16,6 +16,80 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** 官方线路兜底池，防止冷启动尚未完成域名拉取时缺少备用节点。 */
+private val FALLBACK_OFFICIAL_CONTENT_DOMAINS = listOf(
+    "www.cdnutc.club",
+    "www.cdngwc.net",
+    "www.cdngwc.club",
+    "www.cdnbtd.cc",
+    "www.cdnutc.cc",
+)
+
+/** 用于内容选路和协议适配。认证头只信任实际会话域名，不能使用此候选集合。 */
+internal fun contentApiDomains(
+    pinned: Collection<String>?,
+    active: Collection<String>,
+    loginHost: String? = null,
+): Set<String> = buildSet {
+    // 无 pinning 的候选登录客户端只使用当前线路和登录域名。
+    if (pinned != null) addAll(pinned)
+    addAll(active)
+    if (pinned != null) addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
+    loginHost?.let(::add)
+}
+
+/**
+ * 会话代次守卫的内容选路状态：将 `preferredHost` 与 `brokenHost` 原子打包，
+ * 避免登出/切号后旧会话的迟到响应污染新会话，或两字段半更新。
+ */
+internal class SessionBoundContentRoutingState(
+    private val currentGeneration: () -> Long,
+) {
+    internal data class Snapshot(
+        val generation: Long,
+        val preferredHost: String,
+        val brokenHost: String?,
+    )
+
+    @Volatile
+    private var state: Snapshot? = null
+
+    fun preferredHostOrNull(): String? {
+        val current = state ?: return null
+        return current.preferredHost.takeIf { current.generation == currentGeneration() }
+    }
+
+    fun hasPreferredFor(currentHost: String?): Boolean {
+        if (currentHost.isNullOrBlank()) return false
+        val current = state ?: return false
+        return current.generation == currentGeneration() &&
+            current.brokenHost != null &&
+            current.brokenHost.equals(currentHost, ignoreCase = true)
+    }
+
+    @Synchronized
+    fun publishIfCurrent(
+        expectedGeneration: Long,
+        preferredHost: String,
+        brokenHost: String?,
+    ): Boolean {
+        if (currentGeneration() != expectedGeneration) return false
+        val effectiveBrokenHost = brokenHost
+            ?: state?.takeIf { it.generation == expectedGeneration }?.brokenHost
+        state = Snapshot(
+            generation = expectedGeneration,
+            preferredHost = preferredHost,
+            brokenHost = effectiveBrokenHost,
+        )
+        return true
+    }
+
+    @Synchronized
+    fun clear() {
+        state = null
+    }
+}
+
 internal data class EmbeddedComicReadPageList(
     val host: String,
     val albumId: String,

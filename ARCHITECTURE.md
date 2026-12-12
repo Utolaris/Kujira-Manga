@@ -137,7 +137,7 @@ data/ repository/ retrofit/   历史命名保留
 5. **历史会话归属**（`ui/viewModel/UserViewModel`）：历史列表与多选绑定 `UserManager.sessionState`，切号/登出立即清空并取消在途请求，陈旧选择零提交。
 6. **引导不得绕锁**（`App` / `LocalSettingManager` / `WelcomeScreen`）：启用应用锁时不展示引导；恢复备份不得将 `onboardingCompleted` 打回 `false`。
 7. **应用锁加锁与截屏策略**（`App.kt`）：启用应用锁时 `ON_PAUSE` 与 `ON_STOP` 均立即 `isLocked = true`；`FLAG_SECURE` 仅在 `isLocked == true` 时添加、解锁后立即清除。
-8. **内置 API 共享执行器**（`network/EmbeddedClientManager` / `EmbeddedTaskExecutor`）：候选客户端共用进程级 `clientExecutor`，`close()` 不得关闭它；构造期异步 `execute()` 抛出的 `JmComicException` 必须在 execute 边界兜住，防止杀进程。
+8. **内置 API 共享执行器**（`network/EmbeddedClientManager` / `EmbeddedTaskExecutor`）：候选客户端共用进程级 `clientExecutor`，`close()` 不得关闭它；构造期异步 `execute()` 抛出的 `JmComicException` 必须在 execute 边界兜住，防止杀进程。共享客户端仅在 GET 和 HEAD 上应用 `EmbeddedReadPolicy.kt` 的重试规则。登录候选只使用活动和登录域名。内容选路的兜底池不得用于认证头注入。
 9. **DoH 解析器发布顺序**（`network/DohManager`）：`ensureResolver()` 为 `@Synchronized`，先发布 `resolverKey` 再建客户端，读者取同一把锁；`init()` 复用首屏已有 resolver，不得调用 `rebuildResolver()` 掐断在途阅读连接。
 10. **自动恢复失败不丢身份**（`session/UserManager`）：仅 HTTP 401 或明确业务码 401 触发恢复（禁凭文案或 FormBody 空参判定）；恢复失败保留账号与 Cookie，返回 `Network` + `TemporaryFailure` 并按 30 / 60 / 120 / 240s（封顶 5 分钟）退避；独立登录客户端仅继承可信域的 `__cflb`、不继承 AVS，且禁用 SDK 重试。
 11. **会话令牌单写者**（`network/EmbeddedSessionCookies`）：`AVS` 仅允许由登录流程写入加密 `auth_session_v2` 记录；JWT 仅发往当前可信 HTTPS API 域名，域名下发等外部请求不带 AVS / JWT；响应侧合并及登录候选客户端均剥离 `Set-Cookie: AVS` 防止公开响应污染；退出登录须确认不依赖 Keystore 的撤销标记落盘后再清内存与旧记录。

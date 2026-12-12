@@ -18,23 +18,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cookie
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -161,11 +155,7 @@ class EmbeddedClientManager(
         val requestGeneration = sharedSessionGeneration.get()
         val shared = getSharedClient()
         val currentHost = activeApiHost ?: shared.domainPinning?.pinnedDomainOrNull()
-        val candidates = buildSet {
-            shared.domainPinning?.trustedDomains()?.let(::addAll)
-            addAll(shared.domainManager.domains)
-            addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
-        }
+        val candidates = contentApiDomains(shared.domainPinning?.trustedDomains().orEmpty(), shared.domainManager.domains)
         val orderedHosts = orderAlternateContentDomains(
             candidates = candidates,
             failedHost = currentHost,
@@ -473,85 +463,52 @@ class EmbeddedClientManager(
         // library's own domain manager, session generation, cookies and AVS handling intact.
         // 禁用 HTTP/2 跨域名连接合并：JM 多个官方 API 域名共用 Cloudflare IP 与多域证书，
         // OkHttp HTTP/2 连接复用会导致 TLS SNI 与 Host 不一致，被 Cloudflare 直接拒为 421 Misdirected Request。
+        val apiHostPacer = domainPinning?.let { EmbeddedApiHostPacer() }
         val clientWithCookieInjection = context.client.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .dns(dohManager)
             .addInterceptor(EmbeddedRequestControlScope)
             .apply {
-                if (persistCookies) {
-                    val apiHostPacer = EmbeddedApiHostPacer()
-                    addInterceptor(
-                        IdempotentReadRetryInterceptor(
-                            maxRetries = 3,
-                            alternateHostsProvider = { failedHost ->
-                                val candidates = buildSet {
-                                    domainPinning?.trustedDomains()?.let(::addAll)
-                                    addAll(domainManager.domains)
-                                    addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
-                                }
-                                orderAlternateContentDomains(
-                                    candidates = candidates,
-                                    failedHost = failedHost,
-                                    preferredHost = contentRoutingState.preferredHostOrNull(),
-                                )
-                            },
-                        ),
-                    )
-                    addInterceptor { chain ->
-                        // 完整可信 API 域名集合（含固定前候选池与显式登录域），避免域名固定或重赛瞬间漏掉签名/语言改写。
-                        val trustedDomains = buildSet {
-                            addAll(domainManager.domains)
-                            domainPinning?.trustedDomains()?.let(::addAll)
-                            addAll(FALLBACK_OFFICIAL_CONTENT_DOMAINS)
-                            loginHost?.let(::add)
-                        }
-                        val request = chain.request()
-                            .withOfficialDomainServerOrder()
-                            .withEmbeddedLoginHost(loginHost, trustedDomains)
-                            .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
-                            .withEmbeddedSearchDate(trustedDomains)
-                            .withEmbeddedUserAgent(userAgentProvider.userAgent())
-                            .withOfficialApiRequest(trustedDomains)
-                        val shouldPace = request.url.isHttps && request.url.host in trustedDomains
-                        val executeRequest: () -> Response = {
-                            if (domainPinning == null) {
-                                chain.proceed(request)
-                            } else {
-                                // 每次尝试都记一次结果，用于判断「被固定的域名是不是真的崩了」。
-                                try {
-                                    val response = chain.proceed(request)
-                                    domainPinning.onAttempt(
-                                        request.url.host,
-                                        EmbeddedDomainPinning.outcomeForStatus(response.code),
-                                    )
-                                    response
-                                } catch (error: IOException) {
-                                    domainPinning.onTransportFailure(request.url.host)
-                                    throw error
-                                }
-                            }
-                        }
-                        if (shouldPace) {
-                            apiHostPacer.withHostPermit(request.url.host, chain.call(), executeRequest)
-                        } else {
-                            executeRequest()
-                        }
-                    }
-                } else {
-                    addInterceptor { chain ->
-                        val trustedDomains = buildSet {
-                            addAll(domainManager.domains)
-                            loginHost?.let(::add)
-                        }
-                        val request = chain.request()
-                            .withOfficialDomainServerOrder()
-                            .withEmbeddedLoginHost(loginHost, trustedDomains)
-                            .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
-                            .withEmbeddedSearchDate(trustedDomains)
-                            .withEmbeddedUserAgent(userAgentProvider.userAgent())
-                            .withOfficialApiRequest(trustedDomains)
+                if (domainPinning != null) {
+                    addInterceptor(IdempotentReadRetryInterceptor(
+                        alternateHostsProvider = { failedHost ->
+                            orderAlternateContentDomains(
+                                candidates = contentApiDomains(domainPinning.trustedDomains(), domainManager.domains),
+                                failedHost = failedHost,
+                                preferredHost = contentRoutingState.preferredHostOrNull(),
+                            )
+                        },
+                    ))
+                }
+            }
+            .addInterceptor { chain ->
+                val trustedDomains = contentApiDomains(
+                    pinned = domainPinning?.trustedDomains(),
+                    active = domainManager.domains,
+                    loginHost = loginHost,
+                )
+                val request = chain.request()
+                    .withOfficialDomainServerOrder()
+                    .withEmbeddedLoginHost(loginHost, trustedDomains)
+                    .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
+                    .withEmbeddedSearchDate(trustedDomains)
+                    .withEmbeddedUserAgent(userAgentProvider.userAgent())
+                    .withOfficialApiRequest(trustedDomains)
+                val host = request.url.host
+                fun executeAttempt(): Response {
+                    val response = try {
                         chain.proceed(request)
+                    } catch (error: IOException) {
+                        domainPinning?.onTransportFailure(host)
+                        throw error
                     }
+                    domainPinning?.onAttempt(host, EmbeddedDomainPinning.outcomeForStatus(response.code))
+                    return response
+                }
+                if (apiHostPacer != null && request.url.isHttps && host in trustedDomains) {
+                    apiHostPacer.withHostPermit(host, chain.call(), ::executeAttempt)
+                } else {
+                    executeAttempt()
                 }
             }
             .addInterceptor { chain ->
@@ -735,360 +692,8 @@ class EmbeddedClientManager(
         private const val CONTENT_FALLBACK_CALL_TIMEOUT_MS = CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS * 1_000L
         internal const val CONTENT_FALLBACK_TOTAL_BUDGET_MS = 22_000L
 
-        /** 官方线路兜底池，防止冷启动尚未完成域名拉取时缺少备用节点。 */
-        private val FALLBACK_OFFICIAL_CONTENT_DOMAINS = listOf(
-            "www.cdnutc.club",
-            "www.cdngwc.net",
-            "www.cdngwc.club",
-            "www.cdnbtd.cc",
-            "www.cdnutc.cc",
-        )
-
         /** Diagnostic window only; recovery uses its own 30s–300s cooldown. */
         private const val LOGIN_ATTEMPT_WINDOW_MS = 300_000L
         private const val LOGIN_ATTEMPT_BURST_THRESHOLD = 3
-    }
-}
-
-/**
- * 会话代次守卫的内容选路状态：将 `preferredHost` 与 `brokenHost` 原子打包，
- * 避免登出/切号后旧会话的迟到响应污染新会话，或两字段半更新。
- */
-internal class SessionBoundContentRoutingState(
-    private val currentGeneration: () -> Long,
-) {
-    internal data class Snapshot(
-        val generation: Long,
-        val preferredHost: String,
-        val brokenHost: String?,
-    )
-
-    @Volatile
-    private var state: Snapshot? = null
-
-    fun preferredHostOrNull(): String? {
-        val current = state ?: return null
-        return current.preferredHost.takeIf { current.generation == currentGeneration() }
-    }
-
-    fun hasPreferredFor(currentHost: String?): Boolean {
-        if (currentHost.isNullOrBlank()) return false
-        val current = state ?: return false
-        return current.generation == currentGeneration() &&
-            current.brokenHost != null &&
-            current.brokenHost.equals(currentHost, ignoreCase = true)
-    }
-
-    @Synchronized
-    fun publishIfCurrent(
-        expectedGeneration: Long,
-        preferredHost: String,
-        brokenHost: String?,
-    ): Boolean {
-        if (currentGeneration() != expectedGeneration) return false
-        val effectiveBrokenHost = brokenHost
-            ?: state?.takeIf { it.generation == expectedGeneration }?.brokenHost
-        state = Snapshot(
-            generation = expectedGeneration,
-            preferredHost = preferredHost,
-            brokenHost = effectiveBrokenHost,
-        )
-        return true
-    }
-
-    @Synchronized
-    fun clear() {
-        state = null
-    }
-}
-
-/**
- * 单域名 API 请求节流闸门：Lab 实测后端对同一域名并发 >= 2 或 0ms 紧贴连发会直接返回空体 HTTP 500，
- * 而单域名串行并保持 >= 150ms 间隔时成功率接近 100%。
- * 按 host 隔离锁，不同 API 域名之间互不阻塞，且等待期间持续响应取消与截止时间。
- */
-internal class EmbeddedApiHostPacer(
-    private val minGapMs: Long = DEFAULT_MIN_GAP_MS,
-    private val nowNanos: () -> Long = System::nanoTime,
-    private val sleepFn: (Long) -> Unit = Thread::sleep,
-) {
-    private class HostGate {
-        val lock = java.util.concurrent.locks.ReentrantLock(true)
-        var lastFinishedNanos: Long = 0L
-    }
-
-    private val gates = java.util.concurrent.ConcurrentHashMap<String, HostGate>()
-
-    fun <T> withHostPermit(host: String, call: okhttp3.Call, block: () -> T): T {
-        val gate = gates.computeIfAbsent(host.lowercase()) { HostGate() }
-        while (true) {
-            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
-                throw IOException("Canceled")
-            }
-            val acquired = try {
-                gate.lock.tryLock(LOCK_POLL_MS, TimeUnit.MILLISECONDS)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Interrupted", interrupted)
-            }
-            if (acquired) break
-        }
-        try {
-            if (minGapMs > 0L && gate.lastFinishedNanos > 0L) {
-                val elapsedMs = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
-                var remainingMs = minGapMs - elapsedMs
-                while (remainingMs > 0L) {
-                    if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
-                        throw IOException("Canceled")
-                    }
-                    val slice = minOf(remainingMs, LOCK_POLL_MS)
-                    try {
-                        sleepFn(slice)
-                    } catch (interrupted: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        throw IOException("Interrupted", interrupted)
-                    }
-                    val updatedElapsed = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
-                    remainingMs = minGapMs - updatedElapsed
-                }
-            }
-            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
-                throw IOException("Canceled")
-            }
-            return block()
-        } finally {
-            gate.lastFinishedNanos = nowNanos()
-            gate.lock.unlock()
-        }
-    }
-
-    companion object {
-        internal const val DEFAULT_MIN_GAP_MS = 180L
-        private const val LOCK_POLL_MS = 50L
-    }
-}
-
-/**
- * 仅对幂等读请求（GET / HEAD）执行重试，绝不重放 POST / PUT / DELETE / PATCH 等写操作
- * （如收藏切换、发表评论、签到），避免响应丢失时把服务端状态来回翻转。
- *
- * 针对后端单域名突发限流返回空体 HTTP 500 的特征：
- * 1. 重试之间执行指数退避 + 随机抖动（默认 300ms -> 700ms -> 1400ms），避免 0ms 连发二次撞墙；
- * 2. 对无会话亲和性要求的公开读接口（如 /album、/forum），遇到 5xx / 网络失败时切到备用健康域名重试。
- */
-internal class IdempotentReadRetryInterceptor(
-    private val maxRetries: Int = 3,
-    private val backoffScheduleMs: LongArray = DEFAULT_BACKOFF_MS,
-    private val jitterMaxMs: Long = DEFAULT_JITTER_MAX_MS,
-    private val alternateHostsProvider: (failedHost: String) -> List<String> = { emptyList() },
-    private val canSwitchHost: (Request) -> Boolean = ::isPublicReadableApiRequest,
-    private val sleepFn: (Long) -> Unit = Thread::sleep,
-    private val jitterProvider: (Long) -> Long = { bound ->
-        if (bound <= 0L) 0L else java.util.concurrent.ThreadLocalRandom.current().nextLong(bound + 1L)
-    },
-) : Interceptor {
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-        if (!isIdempotentReadMethod(originalRequest.method) || maxRetries <= 0) {
-            return chain.proceed(originalRequest)
-        }
-        var currentRequest = originalRequest
-        val triedHosts = mutableSetOf(originalRequest.url.host.lowercase())
-        var attempt = 0
-        var lastError: IOException? = null
-        while (attempt <= maxRetries) {
-            if (chain.call().isCanceled() || EmbeddedRequestControlScope.isStopped()) {
-                throw lastError ?: IOException("Canceled")
-            }
-            var shouldFailoverHost = false
-            var forceFreshConnection = false
-            try {
-                val response = chain.proceed(currentRequest)
-                if (
-                    !shouldRetryStatus(response.code) ||
-                    attempt == maxRetries ||
-                    EmbeddedRequestControlScope.isStopped()
-                ) {
-                    return response
-                }
-                forceFreshConnection = response.code == HTTP_MISDIRECTED_REQUEST
-                shouldFailoverHost = response.code == HTTP_MISDIRECTED_REQUEST || response.code in 500..599
-                response.close()
-            } catch (error: IOException) {
-                if (
-                    chain.call().isCanceled() ||
-                    attempt == maxRetries ||
-                    EmbeddedRequestControlScope.isStopped()
-                ) {
-                    throw error
-                }
-                lastError = error
-                shouldFailoverHost = true
-            }
-
-            val nextHost = if (shouldFailoverHost && canSwitchHost(originalRequest)) {
-                alternateHostsProvider(currentRequest.url.host)
-                    .firstOrNull { it.lowercase() !in triedHosts }
-            } else {
-                null
-            }
-            if (nextHost != null || forceFreshConnection) {
-                val builder = currentRequest.newBuilder().removeHeader("Host")
-                if (nextHost != null) {
-                    triedHosts.add(nextHost.lowercase())
-                    builder.url(currentRequest.url.newBuilder().host(nextHost).build())
-                }
-                if (forceFreshConnection) {
-                    builder.header("Connection", "close")
-                }
-                currentRequest = builder.build()
-            }
-
-            // 切到新域名仍保留轻量退避，留在同域名时按完整退避等待限流窗口恢复。
-            val baseDelay = computeBackoffMs(attempt, switchedHost = nextHost != null)
-            if (baseDelay > 0L) {
-                sleepCancellably(baseDelay, chain.call())
-            }
-            attempt++
-        }
-        throw lastError ?: IOException("Request failed after retries")
-    }
-
-    private fun computeBackoffMs(attempt: Int, switchedHost: Boolean): Long {
-        if (backoffScheduleMs.isEmpty()) return 0L
-        val base = backoffScheduleMs[attempt.coerceAtMost(backoffScheduleMs.lastIndex)]
-        val effectiveBase = if (switchedHost) minOf(base, SWITCH_HOST_MAX_BACKOFF_MS) else base
-        val jitter = if (jitterMaxMs > 0L && effectiveBase > 0L) jitterProvider(jitterMaxMs) else 0L
-        return effectiveBase + jitter
-    }
-
-    private fun sleepCancellably(totalMs: Long, call: okhttp3.Call) {
-        var remaining = totalMs
-        while (remaining > 0L) {
-            if (call.isCanceled() || EmbeddedRequestControlScope.isStopped()) {
-                throw IOException("Canceled")
-            }
-            val slice = minOf(remaining, 50L)
-            try {
-                sleepFn(slice)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw IOException("Interrupted", interrupted)
-            }
-            remaining -= slice
-        }
-    }
-
-    companion object {
-        internal val DEFAULT_BACKOFF_MS = longArrayOf(300L, 700L, 1400L)
-        internal const val DEFAULT_JITTER_MAX_MS = 120L
-        private const val SWITCH_HOST_MAX_BACKOFF_MS = 200L
-
-        private val FAILOVER_READ_PATHS = setOf(
-            "/album",
-            "/forum",
-            "/chapter",
-            "/comic_read",
-            "/search",
-            "/promote",
-            "/promote_list",
-            "/latest",
-            "/categories",
-            "/categories/filter",
-            "/week",
-            "/week/filter",
-            "/hot_tags",
-            "/random_recommend",
-            "/serialization",
-            "/setting",
-            // 收藏夹与历史记录读接口同样会命中单域名 5xx 限流；切域仅在 500..599 / IOException 时触发，
-            // 401 绝不切域，仍走原有鉴权恢复链路。
-            "/favorite",
-            "/favorite_folder",
-            "/watch_list",
-        )
-
-        internal fun isIdempotentReadMethod(method: String): Boolean {
-            return method.equals("GET", ignoreCase = true) ||
-                method.equals("HEAD", ignoreCase = true)
-        }
-
-        internal fun isPublicReadableApiRequest(request: Request): Boolean {
-            if (!request.url.isHttps || !isIdempotentReadMethod(request.method)) return false
-            val path = request.url.encodedPath.trimEnd('/')
-            return path in FAILOVER_READ_PATHS
-        }
-
-        private const val HTTP_MISDIRECTED_REQUEST = 421
-
-        private fun shouldRetryStatus(code: Int): Boolean =
-            code == 403 || code == HTTP_MISDIRECTED_REQUEST || code in 500..599
-    }
-}
-
-/** 同步 SDK 读请求的可取消与截止时间上下文：用于对冲/超时取消时立即中断底层 OkHttp Call 并停止重试。 */
-private class EmbeddedRequestCancelHandle {
-    private val activeCall = AtomicReference<okhttp3.Call?>(null)
-    private val cancelled = AtomicBoolean(false)
-
-    fun isCancelled(): Boolean = cancelled.get()
-
-    fun bindCall(call: okhttp3.Call) {
-        activeCall.set(call)
-        if (cancelled.get()) {
-            runCatching { call.cancel() }
-        }
-    }
-
-    fun cancel() {
-        cancelled.set(true)
-        activeCall.get()?.let { runCatching { it.cancel() } }
-    }
-}
-
-internal object EmbeddedRequestControlScope : Interceptor {
-    private data class Control(
-        val cancelHandle: EmbeddedRequestCancelHandle,
-        val deadlineNanos: Long,
-    )
-
-    private val current = ThreadLocal<Control?>()
-
-    override fun intercept(chain: Interceptor.Chain): Response {
-        if (isStopped()) throw IOException("Canceled")
-        // Keep the call bound until the SDK finishes consuming the body, not just the headers.
-        current.get()?.cancelHandle?.bindCall(chain.call())
-        return chain.proceed(chain.request())
-    }
-
-    fun isStopped(): Boolean {
-        val control = current.get() ?: return false
-        return control.cancelHandle.isCancelled() || System.nanoTime() - control.deadlineNanos >= 0
-    }
-
-    /** Cancel the active call without making the race wait for blocking SDK or DNS code. */
-    suspend fun <T> execute(budgetMs: Long, block: () -> T): T? = withTimeoutOrNull(budgetMs) {
-        val control = Control(
-            cancelHandle = EmbeddedRequestCancelHandle(),
-            deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs),
-        )
-        suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { control.cancelHandle.cancel() }
-            Dispatchers.IO.asExecutor().execute {
-                if (continuation.isActive) {
-                    continuation.resumeWith(runCatching { withControl(control, block) })
-                }
-            }
-        }
-    }
-
-    private fun <T> withControl(control: Control, block: () -> T): T {
-        val previous = current.get()
-        current.set(control)
-        return try {
-            block()
-        } finally {
-            if (previous == null) current.remove() else current.set(previous)
-        }
     }
 }
