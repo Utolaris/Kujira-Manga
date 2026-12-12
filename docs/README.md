@@ -5,6 +5,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [architecture-work.md](./architecture-work.md) | 模块所有权、架构决策、治理进度与待确认事项 |
 | [android-cli.md](./android-cli.md) | 统一 Android 调试 CLI（`./scripts/android`）用法与约定 |
 | [instrumented-tests.md](./instrumented-tests.md) | 真机插桩测试、HyperOS 限制、结果判定 |
 | [glass-material.md](./glass-material.md) | 高斯 / 柔光玻璃切换、强度与全局渲染路径 |

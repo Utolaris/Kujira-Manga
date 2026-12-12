@@ -1,0 +1,36 @@
+# 架构治理与任务池
+
+基线为 canary 的 `17b5ef5`。主源码有 466 个 Kotlin 文件。现有 13 个脚本测试通过。原模块图放行了阅读器、Retrofit、UI 三组强连通分量。模块按源码包划分，只有一个 Gradle 应用模块。
+
+## 工作分界
+
+每行的状态由对应写入方维护。跨行修改先核对右侧契约，单个功能的开发优先在行内完成。依赖装配集中在 `di`，应用入口在 `App`、`JmApplication` 和 `MainActivity`。
+
+| 业务 | 状态、规则和实现的所有者 | 调用方与验证重点 |
+| --- | --- | --- |
+| 主题、交互和导航 | AppTheme 提供外观，GlassCaptureHost 管理捕获层，CoverOrigins 跟随返回栈，组件消费环境值 | screens 负责组合。保留平板宽度、动画关闭和弹层返回 |
+| 漫画、搜索与评论 | ComicRepository 定义领域返回值，impl 映射 wire 数据，PagingSource 持有每次查询的去重表 | ViewModel 提供 Pager。搜索短页、定向跳转、原始条数与取消各有测试 |
+| 收藏 | FavoriteSyncController 按账号协调同步，FavoriteStore 通过 Room 写成员和元数据，FavoritesViewModel 区分草稿与生效筛选 | 详情和阅读共享收藏操作。检查切号、冷却和草稿计数 |
+| 会话与历史 | UserManager 维护会话代次及恢复退避，EmbeddedSessionCookies 管理凭据，ReadHistoryManager 管理本地进度 | 公开请求无 Cookie，认证门处理 401，历史多选绑定会话 |
+| 线路、内容和通知 | DohManager 发布解析器，EmbeddedClientManager 管理 SDK 客户端，OfficialApiSignature 签名，NotificationUnreadCoordinator 汇总未读 | Retrofit 处理公开设置和推荐，SDK 处理活动会话。登录、通知和章节响应格式不同 |
+| 阅读与封面 | ReaderImagePipeline 协调加载，磁盘缓存持有文件代次，CoverImageLoaderHolder 管理 Coil，图床健康状态归 JmImageHostHealthManager | 共享 CacheBudget，分开调度和清理。保留可见页优先和源文件租约 |
+| 下载、导出与迁移 | DownloadManager 协调队列，WorkManager 执行，Room 记录章节状态，CacheMigrationDownloadGate 交接写权限 | 保留暂停顺序、组提交锁、SAF 授权和 PDF 导出 |
+| 偏好、备份与隐私 | LocalSettingManager 在落盘后发布，BackupManager 读 v1–v4，App 管理应用锁及截屏策略 | SecureStorage、Keystore 和系统备份排除规则相互配合 |
+| 启动、更新与日志 | startup 协调冷启动，update 负责安装校验，LogBuffer 保存诊断，登录脱敏在网络边界 | 调试脚本不读取发布密钥。版本归 version.properties，签名环境见发布文档 |
+
+## 进度和决策
+
+| 批次 | 发现与取舍 | 状态 |
+| --- | --- | --- |
+| 基线 | 保留现有四层与单应用模块。用实际包引用约束依赖方向，避免引入新的 Gradle 拆分和接口转发层 | 已扫描 |
+| 协议 | 固定时间戳、双盐及签名分散，公开客户端仍绑定空 Cookie 清理接口 | 待处理 |
+| 阅读 | 根包管线反向引用下级包，并发阈值和预取尾部重复 | 待处理 |
+| UI | 玻璃层拼接业务确认弹窗，主题反向读取玻璃环境，手势层依赖导航和玻璃组件 | 待处理 |
+| 收藏 | 分页和计数沿调用链重复传递七项参数 | 待处理 |
+| 分页 | 四个列表分别维护页键和失败处理，搜索和周推荐有专属规则 | 待处理 |
+| 门禁 | Kotlin 与 Python 扫描器口径不一，根文件被当作不同模块，发布之外缺少持续检查 | 待处理 |
+
+## 待确认
+
+- 自定义 SAF 目录的“清除下载”是否应删除用户可见的文件，以及如何区分用户自行放入的文件。保留现有清理范围。
+- 数据库重建、备份格式变更和登录协议切换涉及持久化或服务端兼容，当前不做迁移。
