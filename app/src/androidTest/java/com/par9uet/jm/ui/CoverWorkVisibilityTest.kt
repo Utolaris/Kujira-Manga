@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -61,7 +61,7 @@ import com.par9uet.jm.ui.components.CoverViewportItem
 import com.par9uet.jm.ui.components.LocalCoverWorkActive
 import com.par9uet.jm.ui.components.LocalComicGridScrolling
 import com.par9uet.jm.ui.components.isCoverPageVisible
-import com.par9uet.jm.ui.components.rememberVisibleCoverKeys
+import com.par9uet.jm.ui.components.rememberCoverViewport
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
@@ -226,7 +226,25 @@ class CoverWorkVisibilityTest {
 
     private fun count(id: Int): Int = requests[jmCoverCacheKey(id)]?.get() ?: 0
 
-    private fun showRetainedGrids() {
+    @Test fun denseGridTracksBothEdgesAfterLargeForwardAndReverseJumps() {
+        showRetainedGrids(columns = 6, count = 96)
+        compose.waitUntil(5_000) { count(18) > 0 }
+        compose.runOnIdle {
+            assertEquals(0, count(19))
+            scope.launch { grid.scrollToItem(60) }
+        }
+        compose.waitUntil(5_000) { count(61) > 0 && count(78) > 0 }
+        compose.runOnIdle {
+            assertEquals(0, count(60))
+            assertEquals(0, count(79))
+            scope.launch { grid.scrollToItem(24) }
+        }
+        compose.waitUntil(5_000) { count(25) > 0 && count(42) > 0 }
+        assertEquals(0, count(43))
+        assertEquals(0, count(101))
+    }
+
+    private fun showRetainedGrids(columns: Int = 1, count: Int = 30) {
         val imageLoader = ImageLoader.Builder(compose.activity).components {
             add { chain ->
                 requests.computeIfAbsent(chain.request.memoryCacheKey!!.key) { AtomicInteger() }.incrementAndGet()
@@ -246,12 +264,12 @@ class CoverWorkVisibilityTest {
                     }
                 }
                 val gridState = rememberLazyGridState()
-                val visible = rememberVisibleCoverKeys(gridState)
+                val visible = rememberCoverViewport(gridState)
                 if (page == 0) SideEffect { grid = gridState }
                 CompositionLocalProvider(LocalCoverWorkActive provides active) {
-                    LazyVerticalGrid(GridCells.Fixed(1), state = gridState, modifier = Modifier.fillMaxSize()) {
-                        items((1..30).map { page * 100 + it }, key = { it }) { id ->
-                            CoverViewportItem(visible, id) {
+                    LazyVerticalGrid(GridCells.Fixed(columns), state = gridState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed((1..count).map { page * 100 + it }, key = { _, id -> id }) { index, id ->
+                            CoverViewportItem(visible, index) {
                                 JmCoverImage(
                                     comicId = id,
                                     remoteHost = "covers.example",

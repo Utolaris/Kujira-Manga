@@ -21,6 +21,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +47,26 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
     animateItems: Boolean = false,
     itemContent: @Composable ((item: T) -> Unit),
 ) {
-    val visibleCoverKeys = rememberVisibleCoverKeys(gridState)
+    val coverViewport = rememberCoverViewport(gridState)
+    // 始终使用稳定业务 key（仅在分页竞态出现重复 id 时追加序号），
+    // 避免同步插入/更新条目时 "#index" 导致所有后续条目 key 变化，使 LazyGrid 丢失锚点而跳动对齐。
+    val stableKeys by remember(lazyPagingItems, key) {
+        derivedStateOf {
+            val snapshot = lazyPagingItems.itemSnapshotList
+            val seen = HashMap<Any, Int>()
+            List(snapshot.size) { index ->
+                val item = snapshot[index]
+                if (item == null) {
+                    null
+                } else {
+                    val base = key(item)
+                    val ordinal = seen.getOrDefault(base, 0)
+                    seen[base] = ordinal + 1
+                    if (ordinal == 0) base else "$base~dup$ordinal"
+                }
+            }
+        }
+    }
     val refreshState = lazyPagingItems.loadState.refresh
     var userRefreshRequested by remember(lazyPagingItems) { mutableStateOf(false) }
     LaunchedEffect(refreshState) {
@@ -84,35 +104,21 @@ fun <T : Any> PullRefreshAndLoadMoreGrid(
                     }
                 }
             }
-            // 始终使用稳定业务 key（仅在分页竞态出现重复 id 时追加序号），
-            // 避免同步插入/更新条目时 "#index" 导致所有后续条目 key 变化，使 LazyGrid 丢失锚点而跳动对齐。
-            val stableKeys: List<Any?> = run {
-                val seen = HashMap<Any, Int>()
-                List(lazyPagingItems.itemCount) { index ->
-                    val item = lazyPagingItems.peek(index)
-                    if (item == null) {
-                        null
-                    } else {
-                        val base = key(item)
-                        val ordinal = seen.getOrDefault(base, 0)
-                        seen[base] = ordinal + 1
-                        if (ordinal == 0) base else "$base~dup$ordinal"
-                    }
-                }
-            }
-            // 同一 key 同时用于布局与封面可见性；顶部错误项不影响漫画的视口判断。
+            // Refresh errors occupy one full row. Business keys remain independent of position.
+            val headerCount = if (refreshError == null) 0 else 1
+            val keys = stableKeys
             val itemKey: (Int) -> Any = { index ->
-                stableKeys[index] ?: "paging_placeholder_$index"
+                keys[index] ?: "paging_placeholder_$index"
             }
             items(
-                lazyPagingItems.itemCount,
+                keys.size,
                 // 业务 id 可能在分页膨胀/竞态下重复；LazyGrid 对重复 key 会直接崩溃。
                 key = itemKey,
-                contentType = { if (lazyPagingItems.peek(it) == null) "placeholder" else "content" },
+                contentType = { if (keys[it] == null) "placeholder" else "content" },
             ) { index ->
                 val item = lazyPagingItems[index]
                 if (item != null && itemVisible(item)) {
-                    CoverViewportItem(visibleCoverKeys, itemKey(index)) {
+                    CoverViewportItem(coverViewport, index + headerCount) {
                         val itemModifier = if (animateItems) Modifier.animateItem() else Modifier
                         Box(modifier = itemModifier) {
                             itemContent(item)

@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Download
@@ -49,7 +49,7 @@ import com.par9uet.jm.ui.components.ComicSkeleton
 import com.par9uet.jm.ui.components.CoverViewportItem
 import com.par9uet.jm.ui.components.LocalComicGridScrolling
 import com.par9uet.jm.ui.components.PrefetchDiskCoversBelowViewport
-import com.par9uet.jm.ui.components.rememberVisibleCoverKeys
+import com.par9uet.jm.ui.components.rememberCoverViewport
 import com.par9uet.jm.ui.components.adaptiveComicGridCells
 import com.par9uet.jm.ui.components.comicGridMinCellSize
 import com.par9uet.jm.ui.glass.AppGlassTopBar
@@ -137,7 +137,7 @@ internal fun HomeScreen(
         key = "$ListPositionKeyHome|${selectedCategoryId ?: -1}",
         itemCount = comicList.size,
     )
-    val visibleCoverKeys = rememberVisibleCoverKeys(gridState)
+    val coverViewport = rememberCoverViewport(gridState)
     val isGridScrolling = remember(gridState) { { gridState.isScrollInProgress } }
     val pullDownModifier = Modifier.pullDownToAction(
         state = pullDownState,
@@ -223,11 +223,9 @@ internal fun HomeScreen(
                     }
                 }
             }
-            items(items = comicList, key = { it.id }) {
-                CoverViewportItem(visibleCoverKeys, it.id) {
-                    Comic(
-                        comic = it,
-                    )
+            itemsIndexed(comicList, key = { _, comic -> comic.id }) { index, comic ->
+                CoverViewportItem(coverViewport, index) {
+                    Comic(comic = comic)
                 }
             }
             if (comicList.isEmpty() && !(selectedState?.isLoading == true) &&

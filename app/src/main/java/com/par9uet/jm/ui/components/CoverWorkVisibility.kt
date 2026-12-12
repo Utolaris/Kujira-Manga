@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -26,25 +27,34 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 internal val LocalCoverWorkActive = compositionLocalOf { true }
 internal val LocalCoverInViewport = compositionLocalOf { true }
 
-/** Grid precomposition/premeasurement must not start offscreen image requests. */
+/**
+ * Regular, non-sticky grids lay out a contiguous range, including any full-span rows.
+ * Observe layout once per grid. Pixel offsets must never reach per-item snapshot observers.
+ */
 @Composable
-internal fun rememberVisibleCoverKeys(state: LazyGridState): State<Set<Any>> = remember(state) {
-    derivedStateOf(structuralEqualityPolicy()) { state.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } }
+internal fun rememberCoverViewport(state: LazyGridState): State<IntRange> {
+    val viewport = remember(state) { mutableStateOf(IntRange.EMPTY) }
+    LaunchedEffect(state) {
+        snapshotFlow {
+            val items = state.layoutInfo.visibleItemsInfo
+            if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
+        }.collect { viewport.value = it }
+    }
+    return viewport
 }
 
-/** Read visibility inside the item: a new row must not invalidate the grid's content DSL. */
 @Composable
 internal fun CoverViewportItem(
-    visibleKeys: State<Set<Any>>,
-    itemKey: Any,
+    viewport: State<IntRange>,
+    layoutIndex: Int,
     content: @Composable () -> Unit,
 ) {
-    val visible by remember(visibleKeys, itemKey) { coverItemVisibility(visibleKeys, itemKey) }
+    val visible by remember(viewport, layoutIndex) { coverItemVisibility(viewport, layoutIndex) }
     CompositionLocalProvider(LocalCoverInViewport provides visible, content = content)
 }
 
-internal fun coverItemVisibility(visibleKeys: State<Set<Any>>, itemKey: Any): State<Boolean> =
-    derivedStateOf(structuralEqualityPolicy()) { itemKey in visibleKeys.value }
+internal fun coverItemVisibility(viewport: State<IntRange>, layoutIndex: Int): State<Boolean> =
+    derivedStateOf(structuralEqualityPolicy()) { layoutIndex in viewport.value }
 
 internal fun isCoverPageVisible(page: Int, currentPage: Int, offsetFraction: Float): Boolean =
     kotlin.math.abs(currentPage - page + offsetFraction) < 1f
