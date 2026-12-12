@@ -1,5 +1,7 @@
 package com.par9uet.jm.favorites.data
 
+import com.par9uet.jm.favorites.model.FavoritesFilter
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.sqlite.db.SupportSQLiteProgram
 import androidx.sqlite.db.SupportSQLiteQuery
 import com.par9uet.jm.data.models.TagFilterLogic
@@ -56,15 +58,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `every query is scoped to one account and one folder and dedupes rows`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "",
-            selectedTags = emptySet(),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(),
             folderId = 3,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 3L), query.boundArgs())
         assertTrue(query.sql.contains("c.accountId = ?"))
@@ -76,15 +75,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `blocked tags are lowercased deduped and always excluded`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = listOf(" Blocked ", "", "blocked", "  "),
-            searchText = "",
-            selectedTags = emptySet(),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(),
             folderId = 0,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         // 归一化后只剩一个标签 -> 一个 NOT EXISTS，参数是 (termType, value)。
         assertEquals(listOf<Any?>(7L, 0L, FAVORITE_TERM_TAG, "blocked"), query.boundArgs())
@@ -93,15 +89,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `search matches the title or any term and lowercases the pattern`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "  Query  ",
-            selectedTags = emptySet(),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(searchText = "  Query  "),
             folderId = 0,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L, "%query%", "%query%"), query.boundArgs())
         assertTrue(query.sql.contains("LOWER(c.title) LIKE ?"))
@@ -110,15 +103,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `AND requires every selected tag as its own clause`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "",
-            selectedTags = setOf(" A ", "b"),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(selectedTags = setOf(" A ", "b")),
             folderId = 0,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L, "a", "b"), query.boundArgs())
         assertEquals(2, existsOnTags.findAll(query.sql).count())
@@ -127,15 +117,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `OR joins the selected tags into one parenthesised clause`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "",
-            selectedTags = setOf("a", "b"),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(selectedTags = setOf("a", "b"), tagLogic = TagFilterLogic.OR),
             folderId = 0,
-            tagLogic = TagFilterLogic.OR,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L, "a", "b"), query.boundArgs())
         assertEquals(2, existsOnTags.findAll(query.sql).count())
@@ -148,15 +135,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `NOT negates every selected tag`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "",
-            selectedTags = setOf("a", "b"),
-            selectedAuthors = emptySet(),
+            filter = FavoritesFilter(selectedTags = setOf("a", "b"), tagLogic = TagFilterLogic.NOT),
             folderId = 0,
-            tagLogic = TagFilterLogic.NOT,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L, "a", "b"), query.boundArgs())
         assertEquals(
@@ -168,15 +152,12 @@ class FavoriteQueriesTest {
 
     @Test
     fun `selected authors are always an OR set on their own term type`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "",
-            selectedTags = emptySet(),
-            selectedAuthors = setOf(" Author ", "Second"),
+            filter = FavoritesFilter(selectedAuthors = setOf(" Author ", "Second")),
             folderId = 0,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L, "author", "second"), query.boundArgs())
         assertEquals(2, existsOnAuthors.findAll(query.sql).count())
@@ -187,15 +168,16 @@ class FavoriteQueriesTest {
 
     @Test
     fun `binding order follows the clause order when every filter is active`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = listOf("blocked"),
-            searchText = "Query",
-            selectedTags = setOf("tag1"),
-            selectedAuthors = setOf("author1"),
+            filter = FavoritesFilter(
+                searchText = "Query",
+                selectedTags = setOf("tag1"),
+                selectedAuthors = setOf("author1"),
+            ),
             folderId = 3,
-            tagLogic = TagFilterLogic.AND,
-        )
+        ).toSql(countOnly = false)
 
         // 顺序即契约：account, folder, search×2, blocked(类型,值), tag, author。
         assertEquals(
@@ -207,18 +189,37 @@ class FavoriteQueriesTest {
 
     @Test
     fun `blank selections add no clauses`() {
-        val query = buildFavoritePagingQuery(
+        val query = FavoritesQuery(
             accountId = 7,
             blockedTagList = emptyList(),
-            searchText = "   ",
-            selectedTags = setOf("  "),
-            selectedAuthors = setOf(""),
+            filter = FavoritesFilter(
+                searchText = "   ",
+                selectedTags = setOf("  "),
+                selectedAuthors = setOf(""),
+                tagLogic = TagFilterLogic.OR,
+            ),
             folderId = 0,
-            tagLogic = TagFilterLogic.OR,
-        )
+        ).toSql(countOnly = false)
 
         assertEquals(listOf<Any?>(7L, 0L), query.boundArgs())
         assertEquals(0, existsOnTags.findAll(query.sql).count())
         assertEquals(0, existsOnAuthors.findAll(query.sql).count())
+    }
+
+    @Test
+    fun draftCountAndPagesShareAllFilterBindings() {
+        for (logic in TagFilterLogic.entries) {
+            val query = FavoritesQuery(
+                accountId = 37,
+                folderId = 5,
+                blockedTagList = listOf(" Skip ", "skip"),
+                filter = FavoritesFilter(" A ", setOf("B", "C"), setOf("D"), logic),
+            )
+            val page = query.toSql(countOnly = false)
+            val count = query.toSql(countOnly = true)
+            assertEquals(page.boundArgs(), count.boundArgs())
+            val scope = page.sql.substringAfter(" FROM ").substringBefore(" ORDER BY ")
+            assertEquals("SELECT COUNT(*) FROM (SELECT c.albumId FROM $scope)", count.sql)
+        }
     }
 }

@@ -1,5 +1,7 @@
 package com.par9uet.jm.ui
 
+import com.par9uet.jm.favorites.model.FavoritesFilter
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import android.graphics.drawable.ColorDrawable
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -31,7 +33,6 @@ import coil.ImageLoader
 import coil.decode.DataSource
 import coil.request.SuccessResult
 import com.par9uet.jm.coil.CoverImageHostResolver
-import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.database.AppDatabase
 import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
 import com.par9uet.jm.favorites.data.FavoriteRemoteItem
@@ -95,7 +96,7 @@ class FavoriteSyncGridTest {
         val pager = Pager(PagingConfig(pageSize = 20, initialLoadSize = 20)) {
             sourcesCreated.incrementAndGet()
             // 本地收藏分页已收口到 FavoriteLocalQuery.pagingSource，不再有中间包装类。
-            store.pagingSource(7, emptyList(), "", emptySet(), emptySet(), 0, TagFilterLogic.AND).also {
+            store.pagingSource(FavoritesQuery(7, emptyList(), FavoritesFilter(), 0)).also {
                 if (sourcesCreated.get() == 1) initialSource = it
             }
         }.flow

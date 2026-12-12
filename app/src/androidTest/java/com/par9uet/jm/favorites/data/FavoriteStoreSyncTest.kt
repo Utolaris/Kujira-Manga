@@ -1,10 +1,11 @@
 package com.par9uet.jm.favorites.data
 
+import com.par9uet.jm.favorites.model.FavoritesFilter
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.paging.PagingSource
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.database.AppDatabase
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
@@ -78,7 +79,7 @@ class FavoriteStoreSyncTest {
     @Test
     fun repeatedLightweightSyncKeepsPagingSourceValidAndAdvancesSyncTime() = runBlocking {
         seed()
-        val source = store.pagingSource(accountId, emptyList(), "", emptySet(), emptySet(), 0, TagFilterLogic.AND)
+        val source = store.pagingSource(FavoritesQuery(accountId, emptyList(), FavoritesFilter(), 0))
         assertTrue(source.load(PagingSource.LoadParams.Refresh(null, 20, true)) is PagingSource.LoadResult.Page)
         clearWrites()
         repeat(2) { synchronize(item, metadata) }

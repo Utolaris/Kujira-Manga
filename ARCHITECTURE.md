@@ -93,6 +93,7 @@ data/ repository/ retrofit/   历史命名保留
 - **首页 / 历史 / 收藏 / 语言 / 过滤**：
   - 首页 `/promote` 在 `ComicRepositoryImpl` 排除栏目 `1001`（书库）/ `1002`（小说）；首屏仅加载当前选中栏目；失败按 2 / 5 / 15 / 30 / 60s 退避且不缓存空结果。
   - 远端历史仅单次 `getWatchHistory(1)`（官方上限 20 条无翻页）；展示时用本机 `ReadHistoryManager` 合并为合集卡片，删除必须提交原始服务端章节 id。
+  - 收藏分页与草稿计数使用同一 `FavoritesQuery` 和 `favorites/data/FavoriteQueries.kt` 的 SQL 构造器。草稿只触发计数，应用后才更换分页。
   - 收藏同步唯一入口 `favorites/sync/FavoriteSyncController`，仅进收藏页自动触发并共用账号级 60s 成功冷却；本地收藏模式退出（`LocalModeCoordinator`）须按「登录确认 → 推送意图 → 全量同步」**全成功才**关闭模式，期间 `LocalFavoriteOperationGate` 单例互斥拒绝修改，拦截抛 `LocalModeUnavailableException`（非鉴权失败）。
   - 详情和阅读页共用长按爱心的收藏夹选择流程。首项「默认」是全部收藏；已收藏的漫画选它不会再次切换收藏。自建收藏夹按账号读取，本地无夹名时只读远端收藏第一页。选自建夹通过 `/favorite_folder` 一次写入，成功后更新本地成员关系。
   - 新建收藏夹确认成功后，立即用远端收藏第一页的文件夹列表更新本地元数据，不受自动同步冷却限制。较早开始的分页同步不覆盖较新的文件夹记录。

@@ -2,20 +2,19 @@ package com.par9uet.jm.favorites.model
 
 import androidx.paging.PagingSource
 import com.par9uet.jm.data.models.Comic
-import com.par9uet.jm.data.models.TagFilterLogic
 import kotlinx.coroutines.flow.Flow
+
+/** 分页与草稿计数使用同一作用域。调用方显式选择账号、文件夹及屏蔽规则。 */
+data class FavoritesQuery(
+    val accountId: Int,
+    val blockedTagList: List<String>,
+    val filter: FavoritesFilter,
+    val folderId: Int,
+)
 
 /** L4 query capabilities for the Room-backed local Favorites snapshot. */
 interface FavoriteLocalQuery {
-    fun pagingSource(
-        accountId: Int,
-        blockedTagList: List<String>,
-        searchText: String,
-        selectedTags: Set<String>,
-        selectedAuthors: Set<String>,
-        folderId: Int,
-        tagLogic: TagFilterLogic,
-    ): PagingSource<Int, Comic>
+    fun pagingSource(query: FavoritesQuery): PagingSource<Int, Comic>
 
     fun observeFolders(accountId: Int): Flow<Map<String, String>>
 
@@ -31,15 +30,7 @@ interface FavoriteLocalQuery {
 
     fun observeAuthorCounts(accountId: Int, folderId: Int): Flow<Map<String, Int>>
 
-    fun observeMatchCount(
-        accountId: Int,
-        blockedTagList: List<String>,
-        searchText: String,
-        selectedTags: Set<String>,
-        selectedAuthors: Set<String>,
-        folderId: Int,
-        tagLogic: TagFilterLogic,
-    ): Flow<Int>
+    fun observeMatchCount(query: FavoritesQuery): Flow<Int>
 
     suspend fun getCachedFolders(accountId: Int): Map<String, String>
 

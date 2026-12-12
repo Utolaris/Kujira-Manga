@@ -1,51 +1,18 @@
 package com.par9uet.jm.favorites.data
+
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteQuery
 import com.par9uet.jm.data.models.TagFilterLogic
 
-internal fun buildFavoritePagingQuery(
-    accountId: Int,
-    blockedTagList: List<String>,
-    searchText: String,
-    selectedTags: Set<String>,
-    selectedAuthors: Set<String>,
-    folderId: Int,
-    tagLogic: TagFilterLogic,
-): SupportSQLiteQuery = buildFavoriteQuery(
-    accountId, blockedTagList, searchText, selectedTags, selectedAuthors, folderId, tagLogic,
-    countOnly = false,
-)
-
-/** Count the same deduplicated, scoped result as paging, without loading comic rows. */
-internal fun buildFavoriteCountQuery(
-    accountId: Int,
-    blockedTagList: List<String>,
-    searchText: String,
-    selectedTags: Set<String>,
-    selectedAuthors: Set<String>,
-    folderId: Int,
-    tagLogic: TagFilterLogic,
-): SupportSQLiteQuery = buildFavoriteQuery(
-    accountId, blockedTagList, searchText, selectedTags, selectedAuthors, folderId, tagLogic,
-    countOnly = true,
-)
-
-private fun buildFavoriteQuery(
-    accountId: Int,
-    blockedTagList: List<String>,
-    searchText: String,
-    selectedTags: Set<String>,
-    selectedAuthors: Set<String>,
-    folderId: Int,
-    tagLogic: TagFilterLogic,
-    countOnly: Boolean,
-): SupportSQLiteQuery {
+/** Count and page share the same membership scope, bound arguments and grouping. */
+internal fun FavoritesQuery.toSql(countOnly: Boolean): SupportSQLiteQuery {
     val clauses = mutableListOf("c.accountId = ?")
     val args = mutableListOf<Any>(accountId)
     clauses += "m.folderId = ?"
     args += folderId
 
-    val query = searchText.trim().lowercase()
+    val query = filter.searchText.trim().lowercase()
     if (query.isNotBlank()) {
         clauses += "(LOWER(c.title) LIKE ? OR EXISTS (SELECT 1 FROM favorite_metadata_terms s WHERE s.accountId = c.accountId AND s.albumId = c.albumId AND s.normalizedValue LIKE ?))"
         val pattern = "%$query%"
@@ -53,14 +20,14 @@ private fun buildFavoriteQuery(
         args += pattern
     }
 
-    blockedTagList.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct().forEach { tag ->
+    blockedTagList.normalizedTerms().forEach { tag ->
         clauses += "NOT EXISTS (SELECT 1 FROM favorite_metadata_terms b WHERE b.accountId = c.accountId AND b.albumId = c.albumId AND b.termType = ? AND b.normalizedValue = ?)"
         args += FAVORITE_TERM_TAG
         args += tag
     }
 
-    val normalizedTags = selectedTags.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
-    when (tagLogic) {
+    val normalizedTags = filter.selectedTags.normalizedTerms()
+    when (filter.tagLogic) {
         TagFilterLogic.AND -> normalizedTags.forEach { tag ->
             clauses += termExistsClause("t", FAVORITE_TERM_TAG)
             args += tag
@@ -75,7 +42,7 @@ private fun buildFavoriteQuery(
         }
     }
 
-    val normalizedAuthors = selectedAuthors.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
+    val normalizedAuthors = filter.selectedAuthors.normalizedTerms()
     if (normalizedAuthors.isNotEmpty()) {
         clauses += normalizedAuthors.joinToString(" OR ", prefix = "(") { _ -> termExistsClause("a", FAVORITE_TERM_AUTHOR) } + ")"
         normalizedAuthors.forEach { args += it }
@@ -95,6 +62,9 @@ private fun buildFavoriteQuery(
         args.toTypedArray(),
     )
 }
+
+private fun Collection<String>.normalizedTerms(): List<String> =
+    map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
 
 private fun termExistsClause(alias: String, type: String): String =
     "EXISTS (SELECT 1 FROM favorite_metadata_terms $alias WHERE $alias.accountId = c.accountId AND $alias.albumId = c.albumId AND $alias.termType = '$type' AND $alias.normalizedValue = ?)"

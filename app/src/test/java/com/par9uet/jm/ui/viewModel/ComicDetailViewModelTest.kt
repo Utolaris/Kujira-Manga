@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.viewModel
 
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.paging.PagingSource
 import androidx.paging.PagingDataEvent
 import androidx.paging.PagingDataPresenter
@@ -8,7 +9,6 @@ import androidx.paging.PagingState
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.data.models.ComicChapter
 import com.par9uet.jm.data.models.ComicSearchOrderFilter
-import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.download.DownloadWorkScheduler
 import com.par9uet.jm.download.RecordingDownloadDao
 import com.par9uet.jm.download.atom.DownloadFiles
@@ -587,10 +587,7 @@ class ComicDetailViewModelTest {
     }
 
     private class FakeFavoriteLocalData : FavoriteLocalQuery, FavoriteLocalMutation {
-        override fun observeMatchCount(
-            accountId: Int, blockedTagList: List<String>, searchText: String,
-            selectedTags: Set<String>, selectedAuthors: Set<String>, folderId: Int, tagLogic: TagFilterLogic,
-        ): Flow<Int> = flowOf(0)
+        override fun observeMatchCount(query: FavoritesQuery): Flow<Int> = flowOf(0)
 
         private val folderFlows = mutableMapOf<Int, MutableStateFlow<Map<String, String>>>()
         val observedAccounts = mutableListOf<Int>()
@@ -641,15 +638,7 @@ class ComicDetailViewModelTest {
         override fun observeAuthorCounts(accountId: Int, folderId: Int): Flow<Map<String, Int>> = flowOf(emptyMap())
         override suspend fun getComics(accountId: Int, albumIds: Collection<Int>): List<Comic> = emptyList()
 
-        override fun pagingSource(
-            accountId: Int,
-            blockedTagList: List<String>,
-            searchText: String,
-            selectedTags: Set<String>,
-            selectedAuthors: Set<String>,
-            folderId: Int,
-            tagLogic: TagFilterLogic,
-        ): PagingSource<Int, Comic> = EmptyFavoritePagingSource()
+        override fun pagingSource(query: FavoritesQuery): PagingSource<Int, Comic> = EmptyFavoritePagingSource()
     }
 
     private class EmptyFavoritePagingSource : PagingSource<Int, Comic>() {

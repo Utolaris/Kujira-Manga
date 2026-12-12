@@ -1,5 +1,6 @@
 package com.par9uet.jm.favorites.presentation
 
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.paging.PagingDataPresenter
@@ -86,7 +87,7 @@ class FavoritesViewModelTest {
                 .collect { values += it }
         }
         runCurrent()
-        assertEquals(CountRequest(42, emptyList(), "雨", setOf("科幻", "日常"), setOf("作者"), 3, TagFilterLogic.OR), query.requests.last())
+        assertEquals(FavoritesQuery(42, emptyList(), FavoritesFilter("雨", setOf("科幻", "日常"), setOf("作者"), TagFilterLogic.OR), 3), query.requests.last())
         assertEquals(FavoritesFilterPreview(count = 12), values.last())
         assertTrue(environment.viewModel.uiState.value.filter.selectedTags.isEmpty())
         assertTrue(environment.viewModel.uiState.value.filter.selectedAuthors.isEmpty())
@@ -96,7 +97,7 @@ class FavoritesViewModelTest {
         assertEquals(FavoritesFilterPreview(count = 0), values.last())
         settings.blockedTags.value = listOf("屏蔽")
         runCurrent()
-        assertEquals(listOf("屏蔽"), query.requests.last().blockedTags)
+        assertEquals(listOf("屏蔽"), query.requests.last().blockedTagList)
 
         environment.viewModel.onIntent(FavoritesIntent.FolderSelected(9))
         runCurrent()
@@ -105,7 +106,7 @@ class FavoritesViewModelTest {
         query.counts.getValue(42 to 3).value = 99
         runCurrent()
         assertEquals(9, query.requests.last().folderId)
-        assertEquals("", query.requests.last().searchText)
+        assertEquals("", query.requests.last().filter.searchText)
         assertEquals(FavoritesFilterPreview(count = 5), values.last())
 
         environment.session.switchAccount(43)
@@ -118,11 +119,8 @@ class FavoritesViewModelTest {
 
     @Test fun `failed draft count is unavailable and later scope changes can recover`() = runTest(scheduler) {
         val query = object : FavoriteLocalQuery by EmptyFavoriteLocalQuery() {
-            override fun observeMatchCount(
-                accountId: Int, blockedTagList: List<String>, searchText: String,
-                selectedTags: Set<String>, selectedAuthors: Set<String>, folderId: Int, tagLogic: TagFilterLogic,
-            ): Flow<Int> = kotlinx.coroutines.flow.flow {
-                if (folderId == 0) error("Database unavailable")
+            override fun observeMatchCount(query: FavoritesQuery): Flow<Int> = kotlinx.coroutines.flow.flow {
+                if (query.folderId == 0) error("Database unavailable")
                 emit(4)
             }
         }
@@ -144,10 +142,7 @@ class FavoritesViewModelTest {
     @Test fun `thousands of stored favorites expose only loaded cards and prefetch the next local page`() = runTest(scheduler) {
         val loads = mutableListOf<PagingSource.LoadParams<Int>>()
         val query = object : FavoriteLocalQuery by EmptyFavoriteLocalQuery() {
-            override fun pagingSource(
-                accountId: Int, blockedTagList: List<String>, searchText: String,
-                selectedTags: Set<String>, selectedAuthors: Set<String>, folderId: Int, tagLogic: TagFilterLogic,
-            ): PagingSource<Int, Comic> = object : PagingSource<Int, Comic>() {
+            override fun pagingSource(query: FavoritesQuery): PagingSource<Int, Comic> = object : PagingSource<Int, Comic>() {
                 override fun getRefreshKey(state: PagingState<Int, Comic>): Int? = null
                 override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
                     loads += params
@@ -931,20 +926,9 @@ class FavoritesViewModelTest {
     }
 
     private class EmptyFavoriteLocalQuery : FavoriteLocalQuery {
-        override fun observeMatchCount(
-            accountId: Int, blockedTagList: List<String>, searchText: String,
-            selectedTags: Set<String>, selectedAuthors: Set<String>, folderId: Int, tagLogic: TagFilterLogic,
-        ): Flow<Int> = flowOf(0)
+        override fun observeMatchCount(query: FavoritesQuery): Flow<Int> = flowOf(0)
 
-        override fun pagingSource(
-            accountId: Int,
-            blockedTagList: List<String>,
-            searchText: String,
-            selectedTags: Set<String>,
-            selectedAuthors: Set<String>,
-            folderId: Int,
-            tagLogic: TagFilterLogic,
-        ): PagingSource<Int, Comic> = EmptyPagingSource()
+        override fun pagingSource(query: FavoritesQuery): PagingSource<Int, Comic> = EmptyPagingSource()
 
         override fun observeFolders(accountId: Int): Flow<Map<String, String>> =
             flowOf(emptyMap())
@@ -965,20 +949,12 @@ class FavoritesViewModelTest {
 
     }
 
-    private data class CountRequest(
-        val accountId: Int, val blockedTags: List<String>, val searchText: String,
-        val tags: Set<String>, val authors: Set<String>, val folderId: Int, val logic: TagFilterLogic,
-    )
-
     private class RecordingCountQuery : FavoriteLocalQuery by EmptyFavoriteLocalQuery() {
-        val requests = mutableListOf<CountRequest>()
+        val requests = mutableListOf<FavoritesQuery>()
         val counts = mutableMapOf<Pair<Int, Int>, MutableStateFlow<Int>>()
-        override fun observeMatchCount(
-            accountId: Int, blockedTagList: List<String>, searchText: String,
-            selectedTags: Set<String>, selectedAuthors: Set<String>, folderId: Int, tagLogic: TagFilterLogic,
-        ): Flow<Int> {
-            requests += CountRequest(accountId, blockedTagList, searchText, selectedTags, selectedAuthors, folderId, tagLogic)
-            return counts.getOrPut(accountId to folderId) { MutableStateFlow(12) }
+        override fun observeMatchCount(query: FavoritesQuery): Flow<Int> {
+            requests += query
+            return counts.getOrPut(query.accountId to query.folderId) { MutableStateFlow(12) }
         }
     }
 

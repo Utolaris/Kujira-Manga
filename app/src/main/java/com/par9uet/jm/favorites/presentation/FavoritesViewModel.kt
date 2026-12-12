@@ -1,5 +1,6 @@
 package com.par9uet.jm.favorites.presentation
 
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
@@ -53,13 +54,6 @@ import com.par9uet.jm.core.AppHaptics
 import com.par9uet.jm.core.model.ConnectionModeStatus
 import com.par9uet.jm.core.model.LocalModeExitScheduler
 import com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate
-
-private data class FavoritesPagerKey(
-    val accountId: Int,
-    val blockedTagList: List<String>,
-    val filter: FavoritesFilter,
-    val folderId: Int,
-)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FavoritesViewModel(
@@ -189,21 +183,13 @@ class FavoritesViewModel(
         _uiState.map { it.selectedFolderId to it.filter.searchText }.distinctUntilChanged(),
         accountIdFlow,
     ) { blockedTags, (folderId, searchText), accountId ->
-        FavoritesPagerKey(
+        FavoritesQuery(
             accountId, blockedTags,
             FavoritesFilter(searchText, selectedTags, selectedAuthors, tagLogic), folderId,
         )
     }.flatMapLatest { key ->
         if (key.accountId <= 0) flowOf(FavoritesFilterPreview())
-        else localQuery.observeMatchCount(
-            accountId = key.accountId,
-            blockedTagList = key.blockedTagList,
-            searchText = key.filter.searchText,
-            selectedTags = key.filter.selectedTags,
-            selectedAuthors = key.filter.selectedAuthors,
-            folderId = key.folderId,
-            tagLogic = key.filter.tagLogic,
-        ).map { FavoritesFilterPreview(count = it) }
+        else localQuery.observeMatchCount(key).map { FavoritesFilterPreview(count = it) }
             .onStart { emit(FavoritesFilterPreview(isLoading = true)) }
             .catch { emit(FavoritesFilterPreview()) }
     }
@@ -218,7 +204,7 @@ class FavoritesViewModel(
         _uiState.map { it.selectedFolderId to it.filter }.distinctUntilChanged(),
         accountIdFlow,
     ) { blockedTagList, (folderId, filter), accountId ->
-        FavoritesPagerKey(
+        FavoritesQuery(
             accountId = accountId,
             blockedTagList = blockedTagList,
             filter = filter,
@@ -233,15 +219,7 @@ class FavoritesViewModel(
             config = PagingConfig(pageSize = 36, prefetchDistance = 18, initialLoadSize = 48, enablePlaceholders = false),
             pagingSourceFactory = {
                 ScrollPreservingPagingSource(
-                    delegate = localQuery.pagingSource(
-                        accountId = key.accountId,
-                        blockedTagList = key.blockedTagList,
-                        searchText = key.filter.searchText,
-                        selectedTags = key.filter.selectedTags,
-                        selectedAuthors = key.filter.selectedAuthors,
-                        folderId = key.folderId,
-                        tagLogic = key.filter.tagLogic,
-                    ),
+                    delegate = localQuery.pagingSource(key),
                     refreshLoadSizeHint = refreshLoadSizeHint,
                 )
             },

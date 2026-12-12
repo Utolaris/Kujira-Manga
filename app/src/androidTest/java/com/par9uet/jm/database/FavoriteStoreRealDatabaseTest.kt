@@ -1,5 +1,7 @@
 package com.par9uet.jm.database
 
+import com.par9uet.jm.favorites.model.FavoritesFilter
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import android.content.Context
 import androidx.paging.PagingSource
 import androidx.room.Room
@@ -103,13 +105,7 @@ class FavoriteStoreRealDatabaseTest {
         selectedAuthors: Set<String> = emptySet(),
     ): List<Comic> {
         val result = store.pagingSource(
-            accountId = accountId,
-            blockedTagList = blockedTagList,
-            searchText = searchText,
-            selectedTags = selectedTags,
-            selectedAuthors = selectedAuthors,
-            folderId = folderId,
-            tagLogic = tagLogic,
+            FavoritesQuery(accountId, blockedTagList, FavoritesFilter(searchText, selectedTags, selectedAuthors, tagLogic), folderId),
         ).load(PagingSource.LoadParams.Refresh(null, 50, false))
         return (result as PagingSource.LoadResult.Page).data
     }
@@ -137,7 +133,9 @@ class FavoriteStoreRealDatabaseTest {
             search: String = "",
             blocked: List<String> = emptyList(),
         ) {
-            val count = store.observeMatchCount(accountA, blocked, search, tags, authors, folderId, logic).first()
+            val count = store.observeMatchCount(
+                FavoritesQuery(accountA, blocked, FavoritesFilter(search, tags, authors, logic), folderId),
+            ).first()
             assertEquals(expected, count)
             assertEquals(
                 load(accountA, search, blocked, tags, folderId, logic, authors).size,

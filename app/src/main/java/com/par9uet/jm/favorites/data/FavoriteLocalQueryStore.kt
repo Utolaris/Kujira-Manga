@@ -1,9 +1,9 @@
 package com.par9uet.jm.favorites.data
 
+import com.par9uet.jm.favorites.model.FavoritesQuery
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.par9uet.jm.data.models.Comic
-import com.par9uet.jm.data.models.TagFilterLogic
 import com.par9uet.jm.database.dao.FavoriteComicDao
 import com.par9uet.jm.database.dao.FavoriteFolderDao
 import com.par9uet.jm.database.dao.FavoriteMetadataTermDao
@@ -18,26 +18,8 @@ internal class FavoriteLocalQueryStore(
     private val folderDao: FavoriteFolderDao,
     private val termDao: FavoriteMetadataTermDao,
 ) : FavoriteLocalQuery {
-    override fun pagingSource(
-        accountId: Int,
-        blockedTagList: List<String>,
-        searchText: String,
-        selectedTags: Set<String>,
-        selectedAuthors: Set<String>,
-        folderId: Int,
-        tagLogic: TagFilterLogic,
-    ): PagingSource<Int, Comic> = FavoriteComicPagingSource(
-        comicDao.pagingSource(
-            buildFavoritePagingQuery(
-                accountId = accountId,
-                blockedTagList = blockedTagList,
-                searchText = searchText,
-                selectedTags = selectedTags,
-                selectedAuthors = selectedAuthors,
-                folderId = folderId,
-                tagLogic = tagLogic,
-            )
-        )
+    override fun pagingSource(query: FavoritesQuery): PagingSource<Int, Comic> = FavoriteComicPagingSource(
+        comicDao.pagingSource(query.toSql(countOnly = false))
     )
 
     override fun observeFolders(accountId: Int): Flow<Map<String, String>> =
@@ -62,19 +44,8 @@ internal class FavoriteLocalQueryStore(
             counts.associate { it.value to it.count }
         }
 
-    override fun observeMatchCount(
-        accountId: Int,
-        blockedTagList: List<String>,
-        searchText: String,
-        selectedTags: Set<String>,
-        selectedAuthors: Set<String>,
-        folderId: Int,
-        tagLogic: TagFilterLogic,
-    ): Flow<Int> = comicDao.observeMatchCount(
-        buildFavoriteCountQuery(
-            accountId, blockedTagList, searchText, selectedTags, selectedAuthors, folderId, tagLogic,
-        )
-    )
+    override fun observeMatchCount(query: FavoritesQuery): Flow<Int> =
+        comicDao.observeMatchCount(query.toSql(countOnly = true))
 
     override suspend fun getCachedFolders(accountId: Int): Map<String, String> =
         folderDao.getAll(accountId).associate { it.folderId.toString() to it.name }
