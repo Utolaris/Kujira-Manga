@@ -146,9 +146,7 @@ class ReaderAccelerationTest {
     fun adaptivePolicyBoundsAggressivePrefetchAndUsesSourceOnlyOnSingleSlot() {
         val lowRam = readerAdaptivePrefetchPolicy(
             configuredDistance = 6,
-            memoryClassMb = 256,
-            lowRamDevice = true,
-            singleNetworkSlot = true,
+            concurrency = ReaderConcurrencyPolicy(lowRamDevice = true, memoryClassMb = 256),
             jumpDistance = 20,
             directionStreak = 10,
             pageVelocity = 6f,
@@ -157,9 +155,7 @@ class ReaderAccelerationTest {
         )
         val highEnd = readerAdaptivePrefetchPolicy(
             configuredDistance = 3,
-            memoryClassMb = 768,
-            lowRamDevice = false,
-            singleNetworkSlot = false,
+            concurrency = ReaderConcurrencyPolicy(lowRamDevice = false, memoryClassMb = 768),
             jumpDistance = 8,
             directionStreak = 5,
             pageVelocity = 3f,
@@ -298,9 +294,7 @@ class ReaderAccelerationTest {
 
         val scrubbingJump = readerAdaptivePrefetchPolicy(
             configuredDistance = 6,
-            memoryClassMb = 768,
-            lowRamDevice = false,
-            singleNetworkSlot = false,
+            concurrency = ReaderConcurrencyPolicy(lowRamDevice = false, memoryClassMb = 768),
             jumpDistance = 20,
             directionStreak = 1,
             pageVelocity = 2.0f,

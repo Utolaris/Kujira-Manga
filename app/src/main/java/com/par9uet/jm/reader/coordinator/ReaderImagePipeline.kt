@@ -1,4 +1,4 @@
-package com.par9uet.jm.reader
+package com.par9uet.jm.reader.coordinator
 
 import android.app.ActivityManager
 import android.content.Context
@@ -6,10 +6,30 @@ import androidx.core.net.toUri
 import com.par9uet.jm.cache.CacheBudget
 import com.par9uet.jm.image.JmImageHostHealthManager
 import com.par9uet.jm.network.DohManager
+import com.par9uet.jm.reader.DecodedReaderImage
+import com.par9uet.jm.reader.ReaderConcurrencyPolicy
+import com.par9uet.jm.reader.ReaderDecodeProfile
+import com.par9uet.jm.reader.ReaderDecodedPage
+import com.par9uet.jm.reader.ReaderDynamicLimiter
+import com.par9uet.jm.reader.ReaderImageHostManager
+import com.par9uet.jm.reader.ReaderInFlightKey
+import com.par9uet.jm.reader.ReaderInFlightRegistry
+import com.par9uet.jm.reader.ReaderLoadHandle
+import com.par9uet.jm.reader.ReaderNetworkScheduler
+import com.par9uet.jm.reader.ReaderPage
+import com.par9uet.jm.reader.ReaderPageKey
+import com.par9uet.jm.reader.ReaderPagePipeline
+import com.par9uet.jm.reader.ReaderPrefetchPolicy
+import com.par9uet.jm.reader.ReaderRequestPriority
+import com.par9uet.jm.reader.ReaderVisibleRequestTracker
+import com.par9uet.jm.reader.decodeReaderDecodedFile
+import com.par9uet.jm.reader.decodeReaderRawFile
+import com.par9uet.jm.reader.readerAdaptivePrefetchPolicy
+import com.par9uet.jm.reader.readerLogicalSourceIdentity
+import com.par9uet.jm.reader.withReaderVisibleLoadDeadline
 import com.par9uet.jm.reader.atom.ReaderBitmapCache
 import com.par9uet.jm.reader.atom.ReaderImageDiskCache
 import com.par9uet.jm.reader.atom.readerBitmapCacheBudgetBytes
-import com.par9uet.jm.reader.coordinator.ReaderRemoteTelemetry
 import com.par9uet.jm.reader.molecule.ReaderSourceLoader
 import com.par9uet.jm.storage.ReaderPreferences
 import java.io.File
@@ -25,23 +45,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
-internal interface ReaderPagePipeline {
-    val networkGeneration: StateFlow<Long>
-    suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage
-    suspend fun prefetchPage(page: ReaderPage)
-    suspend fun prefetchPageSource(page: ReaderPage)
-    fun adaptivePrefetchPolicy(
-        configuredDistance: Int,
-        jumpDistance: Int,
-        directionStreak: Int,
-        pageVelocity: Float,
-        turboMode: Boolean,
-    ): ReaderPrefetchPolicy
-    fun warmImageConnections(page: ReaderPage)
-    fun cancelPrefetch(pageKey: ReaderPageKey): Boolean
-    fun cancelAllPrefetch()
-}
-
 /** L2 coordinator for reader request priority, decode order and resource ownership. */
 class ReaderImagePipeline internal constructor(
     context: Context,
@@ -54,32 +57,24 @@ class ReaderImagePipeline internal constructor(
 ) : ReaderPagePipeline {
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(ActivityManager::class.java)
-    private val memoryClassMb = activityManager?.memoryClass ?: 256
-    private val lowRamDevice = activityManager?.isLowRamDevice ?: false
-    private val imageWorkConcurrency =
-        ReaderConcurrencyPolicy.imageWorkConcurrency(lowRamDevice, memoryClassMb)
-    private val decodeConcurrency = imageWorkConcurrency
-    private val networkConcurrency = if (imageWorkConcurrency > 1 && memoryClassMb >= 512) {
-        3
-    } else {
-        imageWorkConcurrency
-    }
+    private val concurrency = ReaderConcurrencyPolicy(
+        lowRamDevice = activityManager?.isLowRamDevice ?: false,
+        memoryClassMb = activityManager?.memoryClass ?: 256,
+    )
 
     private val scopeJob = SupervisorJob()
     private val scope = CoroutineScope(scopeJob + Dispatchers.IO)
     private val networkScheduler = ReaderNetworkScheduler(
-        totalConcurrency = networkConcurrency,
-        initialBackgroundConcurrency = if (
-            networkConcurrency >= 3 && readerPreferences.prefetchCount.value >= 5
-        ) 2 else 1,
+        totalConcurrency = concurrency.networkSlots,
+        initialBackgroundConcurrency = concurrency.backgroundSlots(readerPreferences.prefetchCount.value),
     )
-    private val decodeLimiter = ReaderDynamicLimiter(decodeConcurrency)
-    private val backgroundDecodeLimiter = if (decodeConcurrency > 1) {
-        ReaderDynamicLimiter(decodeConcurrency - 1)
+    private val decodeLimiter = ReaderDynamicLimiter(concurrency.decodeSlots)
+    private val backgroundDecodeLimiter = if (concurrency.decodeSlots > 1) {
+        ReaderDynamicLimiter(concurrency.decodeSlots - 1)
     } else {
         null
     }
-    private val bitmapCache = ReaderBitmapCache(readerBitmapCacheBudgetBytes(memoryClassMb))
+    private val bitmapCache = ReaderBitmapCache(readerBitmapCacheBudgetBytes(concurrency.memoryClassMb))
     // 构造期就按当前总预算落上限；后续变更由 observeCacheBudget 立刻回收（不依赖下一次写入）。
     private val diskCache = ReaderImageDiskCache(
         directory = File(appContext.cacheDir, "reader_pages"),
@@ -131,7 +126,7 @@ class ReaderImagePipeline internal constructor(
 
     override suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage =
         withReaderVisibleLoadDeadline(VISIBLE_LOAD_TIMEOUT_MILLIS) {
-            request(page, ReaderRequestPriority.VISIBLE, currentProfile())
+            request(page, ReaderRequestPriority.VISIBLE, ReaderDecodeProfile.HIGH)
         }
 
     /** Download work is background throughput, not a visible request. */
@@ -139,10 +134,10 @@ class ReaderImagePipeline internal constructor(
         request(page, ReaderRequestPriority.BACKGROUND, ReaderDecodeProfile.DOWNLOAD)
 
     override suspend fun prefetchPage(page: ReaderPage) {
-        if (imageWorkConcurrency == 1) {
+        if (concurrency.networkSlots == 1) {
             prefetchPageSource(page)
         } else {
-            request(page, ReaderRequestPriority.PREFETCH, currentProfile())
+            request(page, ReaderRequestPriority.PREFETCH, ReaderDecodeProfile.HIGH)
         }
     }
 
@@ -159,9 +154,7 @@ class ReaderImagePipeline internal constructor(
         turboMode: Boolean,
     ): ReaderPrefetchPolicy = readerAdaptivePrefetchPolicy(
         configuredDistance = configuredDistance,
-        memoryClassMb = memoryClassMb,
-        lowRamDevice = lowRamDevice,
-        singleNetworkSlot = imageWorkConcurrency == 1,
+        concurrency = concurrency,
         jumpDistance = jumpDistance,
         directionStreak = directionStreak,
         pageVelocity = pageVelocity,
@@ -203,9 +196,7 @@ class ReaderImagePipeline internal constructor(
     private fun observePrefetchConcurrency() {
         scope.launch {
             readerPreferences.prefetchCount.collect { count ->
-                networkScheduler.updateBackgroundLimit(
-                    if (networkConcurrency >= 3 && count >= 5) 2 else 1,
-                )
+                networkScheduler.updateBackgroundLimit(concurrency.backgroundSlots(count))
             }
         }
     }
@@ -398,8 +389,6 @@ class ReaderImagePipeline internal constructor(
 
     private fun canonicalPageKey(pageKey: ReaderPageKey): ReaderPageKey =
         pageKey.copy(sourceIdentity = readerLogicalSourceIdentity(pageKey.sourceIdentity))
-
-    private fun currentProfile(): ReaderDecodeProfile = ReaderDecodeProfile.HIGH
 
     private fun shouldInvalidateSourceAfterDecodeFailure(error: Throwable): Boolean =
         error !is CancellationException && error !is OutOfMemoryError

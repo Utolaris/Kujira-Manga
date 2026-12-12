@@ -13,15 +13,14 @@ data class ReaderPrefetchPolicy(
 /** Bounded adaptive policy: memory and network conditions can reduce work, never make it unbounded. */
 internal fun readerAdaptivePrefetchPolicy(
     configuredDistance: Int,
-    memoryClassMb: Int,
-    lowRamDevice: Boolean,
-    singleNetworkSlot: Boolean,
+    concurrency: ReaderConcurrencyPolicy,
     jumpDistance: Int,
     directionStreak: Int,
     pageVelocity: Float,
     networkLatencyMillis: Long?,
     turboMode: Boolean,
 ): ReaderPrefetchPolicy {
+    val singleNetworkSlot = concurrency.networkSlots == 1
     val base = configuredDistance.coerceIn(0, MAX_PREFETCH_DISTANCE)
     if (base == 0) return ReaderPrefetchPolicy(0, singleNetworkSlot, 1)
 
@@ -37,8 +36,8 @@ internal fun readerAdaptivePrefetchPolicy(
     }
 
     val memoryCap = when {
-        lowRamDevice || memoryClassMb < 384 -> 2
-        memoryClassMb < 512 -> 4
+        singleNetworkSlot -> 2
+        concurrency.networkSlots == 2 -> 4
         else -> MAX_PREFETCH_DISTANCE
     }
     val speedBonus = when {
@@ -52,12 +51,7 @@ internal fun readerAdaptivePrefetchPolicy(
     val requested = (base + speedBonus + latencyBonus + jumpBonus)
         .coerceAtMost(MAX_PREFETCH_DISTANCE)
         .coerceAtMost(memoryCap)
-    val parallelism = when {
-        singleNetworkSlot -> 1
-        turboMode && memoryClassMb >= 512 -> 2
-        memoryClassMb >= 512 && directionStreak >= 2 -> 2
-        else -> 1
-    }
+    val parallelism = if (concurrency.networkSlots == 3 && (turboMode || directionStreak >= 2)) 2 else 1
     return ReaderPrefetchPolicy(
         distance = requested,
         sourceOnly = singleNetworkSlot,

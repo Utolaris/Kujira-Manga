@@ -207,7 +207,7 @@ val appModule = module {
                     get<com.par9uet.jm.coil.CoverImageLoaderHolder>().clearDiskCache()
                 }
             },
-            clearReaderCache = { get<com.par9uet.jm.reader.ReaderImagePipeline>().clearDiskCache() },
+            clearReaderCache = { get<com.par9uet.jm.reader.coordinator.ReaderImagePipeline>().clearDiskCache() },
             clearDownloads = { deleteFiles -> get<com.par9uet.jm.download.coordinator.DownloadManager>().clearDownloadedCache(deleteFiles) },
         )
     }

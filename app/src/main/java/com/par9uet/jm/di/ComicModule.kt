@@ -14,7 +14,7 @@ import com.par9uet.jm.network.EmbeddedUserAgentProvider
 import com.par9uet.jm.storage.LocalSettingManager
 import com.par9uet.jm.repository.impl.ComicRepositoryImpl
 import com.par9uet.jm.network.EmbeddedClientManager
-import com.par9uet.jm.reader.ReaderImagePipeline
+import com.par9uet.jm.reader.coordinator.ReaderImagePipeline
 import com.par9uet.jm.reader.ReaderPagePipeline
 import com.par9uet.jm.session.AuthenticatedSessionGate
 import com.par9uet.jm.ui.viewModel.ComicDetailViewModel

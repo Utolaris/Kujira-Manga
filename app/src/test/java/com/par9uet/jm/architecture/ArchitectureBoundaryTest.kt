@@ -188,7 +188,7 @@ class ArchitectureBoundaryTest {
             listOf("CacheCleanupScreen.kt", "downloadScreen/DownloadComicDetailScreen.kt").forEach { screen ->
                 addAll(forbiddenImports("ui/screens/$screen", listOf(
                     "java.io.", "kotlinx.coroutines.", "com.par9uet.jm.download.coordinator.DownloadManager",
-                    "com.par9uet.jm.reader.ReaderImagePipeline", "com.par9uet.jm.database.",
+                    "com.par9uet.jm.reader.coordinator.ReaderImagePipeline", "com.par9uet.jm.database.",
                     "com.par9uet.jm.download.export.export", "com.par9uet.jm.download.export.getCachedComicInfo",
                 )))
             }

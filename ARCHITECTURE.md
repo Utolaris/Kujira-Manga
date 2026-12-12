@@ -13,7 +13,7 @@
 | 层 | 职责 | 主要落点 |
 | --- | --- | --- |
 | L1 Entry | 只接收事件并交给 L2，不做业务判断 | `ui/screens`、`ui/navigation`、`ui/components`、`ui/interaction`、`MainActivity`、`App`（UI 组合根）、`worker/DownloadComicWorker`、`worker/CacheMigrationWorker` |
-| L2 Coordinator | 流程顺序、分支决策与跨边界协调 | `ui/viewModel`、`reader/ReaderImagePipeline`、`reader/coordinator`、`download/coordinator`、`cache/migration` 协调器、`favorites/sync`、`favorites/presentation`、`session`、`startup`、`notification/NotificationUnreadCoordinator` |
+| L2 Coordinator | 流程顺序、分支决策与跨边界协调 | `ui/viewModel`、`reader/coordinator`、`download/coordinator`、`cache/migration` 协调器、`favorites/sync`、`favorites/presentation`、`session`、`startup`、`notification/NotificationUnreadCoordinator` |
 | L3 Molecule | 组合多个原子能力完成完整业务动作 | `reader/molecule`、`download/molecule`、`cache/CacheCleanupOperations`、`cache/migration` 操作端口、`favorites/usecase`、`backup/BackupRestoreOperations`、`download/export/DownloadExportOperations`、`repository/impl`、`dinner/DinnerRepository`、`notification/NotificationRepository` |
 | L4 Atom | 单一底层契约与设施 | `database`、`storage`、`retrofit`、`data`、`network`、`image`、`coil`、`cache/CacheFiles`、`cache/CacheBudget`、`reader/atom`、`download/atom`、`download/export/PdfExport`、`favorites/data`、`update`、`contentfilter`、`launcher`、`utils` |
 | Shared Contract | 无行为的稳定 DTO，可被各层依赖 | `core/model`、`core/network` 契约、`data/models`、`dinner/model`、`notification/model`、`favorites/model`、`reader/ReaderImageModels`、`download/model` |
@@ -25,7 +25,7 @@
 **不存在** `feature/<name>/` 层。领域包直接位于 `com.par9uet.jm` 下，仅完成迁移的领域带分层子目录：
 
 ```text
-reader/                      L2 ReaderImagePipeline + coordinator/ molecule/ atom/
+reader/                      ReaderPagePipeline 契约 + coordinator/（ReaderImagePipeline） molecule/ atom/
 download/                    L2 coordinator/、L3 molecule/、L4 atom/、export/（L3 + L4 PDF）
 favorites/                   model/、presentation/ L2、sync/ L2、usecase/ L3、data/ L4
 cache/                       扁平组织（CacheFiles / CacheBudget / CacheCleanupOperations）+ migration/ L2+L3
@@ -87,7 +87,7 @@ data/ repository/ retrofit/   历史命名保留
   - `*DiskCacheMb/Bytes` 入参是总额度，`componentMbToBytes` 入参是已分享额的组件 MB，禁止二次套份额。
   - 手动与冷启动清理共用 `CacheCleanupOperations` 单 Mutex；封面与阅读缓存分别走 Coil 日志协议与 `ReaderImagePipeline.clearDiskCache` 代次协议，不直删活跃目录。
   - 自定义 SAF 下载目录字节通过 `ExternalDownloadSize` **同时并入 `DOWNLOAD` 与 `ALL`**，授权失效必须透出错误而非静默返回 0。**已知缺口**：`DownloadManager.clearDownloadedCache` 尚未删除自定义 SAF 路径下的下载文件。
-- **阅读器链路**：`ReaderImagePipeline` (L2) → `ReaderSourceLoader` (L3) → `ReaderBitmapCache` + `ReaderImageDiskCache` (L4，源文件与解码文件留在同一原子以保清理锁序与代次原子性)。`reader/` 根包 15 个 `internal` 协作对象不列为迁移目标。
+- **阅读器链路**：`ReaderImagePipeline` (L2) → `ReaderSourceLoader` (L3) → `ReaderBitmapCache` + `ReaderImageDiskCache` (L4，源文件与解码文件留在同一原子以保清理锁序与代次原子性)。ViewModel 只读根包 ReaderPagePipeline，具体管线由 di 绑定。ReaderConcurrencyPolicy 统一计算解码、网络和后台槽位。
   内置章节页表主备竞速时，取消直接传到落败线路的 HTTP 请求，备用结果不等待同步 SDK 退出。
 - **首页 / 历史 / 收藏 / 语言 / 过滤**：
   - 首页 `/promote` 在 `ComicRepositoryImpl` 排除栏目 `1001`（书库）/ `1002`（小说）；首屏仅加载当前选中栏目；失败按 2 / 5 / 15 / 30 / 60s 退避且不缓存空结果。

@@ -52,15 +52,5 @@ internal fun readerPrefetchPlan(
         oppositeOffset++
     }
     appendPrimaryUntil(distance)
-    while (result.size < distance) {
-        val index = if (primaryDirection > 0) {
-            start - oppositeOffset
-        } else {
-            end + oppositeOffset
-        }
-        if (index !in 0 until pageCount) break
-        result += index
-        oppositeOffset++
-    }
     return result
 }

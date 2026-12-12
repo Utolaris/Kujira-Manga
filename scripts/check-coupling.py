@@ -49,15 +49,6 @@ SINGLE = {
 
 # 已在 ARCHITECTURE.md 中明确说明并登记的同层/子包内部强连通分量及允许的组内依赖边（禁止新增其他环或组内新边）
 KNOWN_DOCUMENTED_CYCLES = {
-    frozenset({"reader", "reader/atom", "reader/coordinator", "reader/molecule"}): frozenset({
-        ("reader", "reader/atom"),
-        ("reader", "reader/coordinator"),
-        ("reader", "reader/molecule"),
-        ("reader/atom", "reader"),
-        ("reader/coordinator", "reader"),
-        ("reader/molecule", "reader"),
-        ("reader/molecule", "reader/atom"),
-    }),
     frozenset({"ui/components", "ui/glass", "ui/interaction", "ui/navigation", "ui/theme"}): frozenset({
         ("ui/components", "ui/glass"),
         ("ui/components", "ui/interaction"),

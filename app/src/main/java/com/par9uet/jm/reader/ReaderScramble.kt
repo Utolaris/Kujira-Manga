@@ -1,7 +1,6 @@
 package com.par9uet.jm.reader
 
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
+import com.par9uet.jm.utils.md5
 import kotlin.math.min
 
 data class ReaderSourceRange(val top: Int, val bottom: Int) {
@@ -119,7 +118,3 @@ internal fun readerRegionSampleSize(
     }
     return sample
 }
-
-private fun md5(value: String): String = MessageDigest.getInstance("MD5")
-    .digest(value.toByteArray(StandardCharsets.UTF_8))
-    .joinToString("") { byte -> "%02x".format(byte) }

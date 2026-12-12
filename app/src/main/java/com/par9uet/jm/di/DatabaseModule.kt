@@ -18,7 +18,7 @@ import com.par9uet.jm.download.molecule.DownloadContentOperations
 import com.par9uet.jm.download.molecule.DeviceDownloadContentOperations
 import com.par9uet.jm.download.molecule.DownloadLibraryQueries
 import com.par9uet.jm.download.molecule.DownloadTaskOperations
-import com.par9uet.jm.reader.ReaderImagePipeline
+import com.par9uet.jm.reader.coordinator.ReaderImagePipeline
 import com.par9uet.jm.reader.toReaderPage
 import com.par9uet.jm.download.coordinator.DownloadManager
 import com.par9uet.jm.download.DownloadWorkScheduler
