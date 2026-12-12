@@ -1,6 +1,10 @@
 package com.par9uet.jm.di
 
+import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.data.comic.ComicEmbeddedDataSource
+import com.par9uet.jm.retrofit.service.ComicService
+import com.par9uet.jm.retrofit.service.RemoteSettingService
+import com.par9uet.jm.storage.ApiEndpointPreference
 import com.par9uet.jm.network.AuthenticatedEmbeddedClient
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.repository.ComicRepository
@@ -13,7 +17,9 @@ import com.par9uet.jm.storage.UserStorage
 import com.par9uet.jm.core.model.User
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertNotNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 
@@ -23,22 +29,22 @@ import org.koin.dsl.module
  * from the graph while its consumers kept resolving), which no screen-level test catches.
  */
 class EmbeddedSessionWiringTest {
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
     @Test
     fun `embedded client, user repository and embedded data source all resolve`() {
         val app = koinApplication {
             modules(
                 userModule,
                 comicModule,
+                retrofitModule,
                 module {
                     single<CookieStorage> { InMemoryCookieStorage() }
                     single<UserStorage> { InMemoryUserStorage() }
                     single { com.par9uet.jm.session.SessionReadinessHolder() }
                     single { DohManager(NoOpDohPreferences(), NoOpDohPreferencesEditor()) }
                     single { okhttp3.ConnectionPool() }
-                    single {
-                        val dir = java.nio.file.Files.createTempDirectory("http-cache").toFile()
-                        okhttp3.Cache(dir, 1024L * 1024L)
-                    }
+                    single { okhttp3.Cache(temporaryFolder.newFolder("http-cache"), 1024L * 1024L) }
                     single<com.par9uet.jm.network.EmbeddedRequestLanguageProvider> {
                         com.par9uet.jm.network.EmbeddedRequestLanguageProvider { "CN" }
                     }
@@ -47,22 +53,26 @@ class EmbeddedSessionWiringTest {
                             override val appLanguage = MutableStateFlow("CN")
                         }
                     }
-                    // The home-recommendation service is not under test here; a lazy proxy
-                    // only satisfies the RetrofitNetworkHomeDataSource constructor.
-                    single<com.par9uet.jm.retrofit.service.ComicService> {
-                        java.lang.reflect.Proxy.newProxyInstance(
-                            ComicServiceClassLoader.loader,
-                            arrayOf(com.par9uet.jm.retrofit.service.ComicService::class.java),
-                        ) { _, method, _ -> error("Unexpected ${method.name}") } as com.par9uet.jm.retrofit.service.ComicService
+                    single { ToastManager() }
+                    single<ApiEndpointPreference> {
+                        object : ApiEndpointPreference {
+                            override val apiEndpoint = MutableStateFlow("https://api.test")
+                        }
                     }
                 },
             )
         }
         val koin = app.koin
-        assertNotNull(koin.get<AuthenticatedEmbeddedClient>())
-        assertNotNull(koin.get<UserRepository>())
-        assertNotNull(koin.get<ComicEmbeddedDataSource>())
-        assertNotNull(koin.get<ComicRepository>())
+        try {
+            assertNotNull(koin.get<AuthenticatedEmbeddedClient>())
+            assertNotNull(koin.get<UserRepository>())
+            assertNotNull(koin.get<ComicEmbeddedDataSource>())
+            assertNotNull(koin.get<ComicRepository>())
+            assertNotNull(koin.get<ComicService>())
+            assertNotNull(koin.get<RemoteSettingService>())
+        } finally {
+            app.close()
+        }
     }
 
     private class InMemoryCookieStorage : CookieStorage {
@@ -95,9 +105,5 @@ class EmbeddedSessionWiringTest {
         override fun persistCustomServer(name: String, url: String) = true
         override fun persistUseDeviceCertificates(enabled: Boolean) = true
         override fun persistPreferIpv6(enabled: Boolean) = true
-    }
-
-    private object ComicServiceClassLoader {
-        val loader = com.par9uet.jm.retrofit.service.ComicService::class.java.classLoader
     }
 }

@@ -59,7 +59,7 @@ class CheckCouplingTest(unittest.TestCase):
         self.assertEqual({"storage": 1, "database": 1, "network": 1}, dict(imports["ui/screens"]))
 
     def test_allowances_do_not_exempt_other_symbols_or_similar_names(self):
-        rules = list(check_coupling.rules_for("retrofit/Retrofit.kt"))
+        rules = list(check_coupling.rules_for("retrofit/PublicRetrofit.kt"))
         self.assertFalse(check_coupling.forbidden_reference("com.par9uet.jm.network.applyHttpLogging", rules))
         for symbol in ("applyHttpLoggingUnsafe", "EmbeddedClientManager", "*"):
             self.assertTrue(check_coupling.forbidden_reference("com.par9uet.jm.network." + symbol, rules))

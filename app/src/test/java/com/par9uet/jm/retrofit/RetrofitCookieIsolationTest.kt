@@ -1,59 +1,49 @@
 package com.par9uet.jm.retrofit
 
-import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import com.par9uet.jm.core.ToastManager
-import com.par9uet.jm.network.DohManager
-import com.par9uet.jm.retrofit.converter.PrimitiveToRequestBodyConverterFactory
-import com.par9uet.jm.retrofit.converter.ResponseConverterFactory
+import com.par9uet.jm.core.network.encryptOfficialResponse
 import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
-import com.par9uet.jm.retrofit.interceptor.ToastInterceptor
-import com.par9uet.jm.retrofit.interceptor.TokenInterceptor
+import com.par9uet.jm.retrofit.protocol.PublicApiSignature
+import com.par9uet.jm.retrofit.service.ComicService
+import com.par9uet.jm.retrofit.service.RemoteSettingService
 import com.par9uet.jm.storage.ApiEndpointPreference
-import com.par9uet.jm.storage.DohPreferences
-import com.par9uet.jm.storage.DohPreferencesEditor
-import com.par9uet.jm.storage.DohSettingsState
-
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import okhttp3.Dns
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
-import retrofit2.converter.scalars.ScalarsConverterFactory
 
 class RetrofitCookieIsolationTest {
-    @Test fun publicRequestsIgnoreSetCookieAcrossPathsAndHosts() {
+    @Test
+    fun publicRequestsIgnoreSetCookieAcrossPathsAndHosts() = runBlocking {
         MockWebServer().use { server ->
             server.start()
             val endpoint = object : ApiEndpointPreference {
-                override val apiEndpoint = MutableStateFlow("http://localhost")
+                override val apiEndpoint = MutableStateFlow(server.url("/").toString())
             }
-            val prefs = object : DohPreferences { override val doh = MutableStateFlow(DohSettingsState(enabled = false)) }
-            val editor = object : DohPreferencesEditor {
-                override fun persistEnabled(enabled: Boolean) = true
-                override fun persistAutoStart(enabled: Boolean) = true
-                override fun persistAutoSelectFastest(enabled: Boolean) = true
-                override fun persistServer(serverId: String) = true
-                override fun persistCustomServer(name: String, url: String) = true
-                override fun persistUseDeviceCertificates(enabled: Boolean) = true
-                override fun persistPreferIpv6(enabled: Boolean) = true
-            }
-            val toast = ToastManager()
-            val retrofit = Retrofit(BaseUrlInterceptor(endpoint), ToastInterceptor(toast), TokenInterceptor(),
-                ScalarsConverterFactory.create(), ResponseConverterFactory(toast), PrimitiveToRequestBodyConverterFactory(),
-                DohManager(prefs, editor))
-            for ((index, path) in listOf("/promote", "/setting", "/promote").withIndex()) {
-                if (index == 2) endpoint.apiEndpoint.value = "http://127.0.0.1"
+            val retrofit = createPublicRetrofit(BaseUrlInterceptor(endpoint), ToastManager(), Dns.SYSTEM)
+            val comics = retrofit.create(ComicService::class.java)
+            val settings = retrofit.create(RemoteSettingService::class.java)
+            for ((index, path) in listOf("/promote?lang=CN", "/setting", "/promote?lang=CN").withIndex()) {
+                if (index == 2) endpoint.apiEndpoint.value = "http://127.0.0.1:${server.port}"
+                val payload = if (path == "/setting") """{"img_host":"img.test"}""" else "[]"
+                val encoded = encryptOfficialResponse(payload, PublicApiSignature.timestamp)
                 server.enqueue(
                     MockResponse.Builder()
-                        .body("public data")
+                        .body("""{"code":200,"data":"$encoded"}""")
                         .addHeader("Set-Cookie", "AVS=foreign; Path=/")
                         .build(),
                 )
-                retrofit.okHttpClient.newCall(Request.Builder().url(server.url(path)).build()).execute().use {
-                    assertEquals("public data", it.body.string())
+                if (path == "/setting") {
+                    assertEquals("img.test", settings.getRemoteSetting().data?.img_host)
+                } else {
+                    assertEquals(0, comics.getHomeSwiperComicList("CN").data?.size)
                 }
                 val request = server.takeRequest()
+                assertEquals(path, request.target)
                 assertNull(request.headers["Cookie"])
                 assertEquals("${PublicApiSignature.timestamp},2.1.14", request.headers["Tokenparam"])
                 assertEquals(PublicApiSignature.token, request.headers["Token"])
