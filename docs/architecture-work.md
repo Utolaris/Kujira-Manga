@@ -1,6 +1,6 @@
 # 架构治理与任务池
 
-基线为 canary 的 `17b5ef5`。主源码有 466 个 Kotlin 文件。现有 13 个脚本测试通过。原模块图放行了阅读器、Retrofit、UI 三组强连通分量。模块按源码包划分，只有一个 Gradle 应用模块。
+基线为 canary 的 `17b5ef5`。主源码有 466 个 Kotlin 文件。基线有 13 个脚本测试。原模块图放行了阅读器、Retrofit、UI 三组强连通分量。模块按源码包划分，只有一个 Gradle 应用模块。
 
 ## 工作分界
 
@@ -9,7 +9,7 @@
 | 业务 | 状态、规则和实现的所有者 | 调用方与验证重点 |
 | --- | --- | --- |
 | 主题、交互和导航 | AppTheme 提供外观，GlassCaptureHost 管理捕获层，CoverOrigins 跟随返回栈，组件消费环境值 | screens 负责组合。保留平板宽度、动画关闭和弹层返回 |
-| 漫画、搜索与评论 | ComicRepository 定义领域返回值，impl 映射 wire 数据，PagingSource 持有每次查询的去重表 | ViewModel 提供 Pager。搜索短页、定向跳转、原始条数与取消各有测试 |
+| 漫画、搜索与评论 | ComicRepository 定义领域返回值，data/comic/mapper 转换服务响应，impl 组合领域结果，PagingSource 持有每次查询的去重表 | ViewModel 提供 Pager。搜索短页、定向跳转、原始条数与取消各有测试 |
 | 收藏 | FavoriteSyncController 按账号协调同步，FavoriteStore 通过 Room 写成员和元数据，FavoritesViewModel 区分草稿与生效筛选 | 详情和阅读共享收藏操作。检查切号、冷却和草稿计数 |
 | 会话与历史 | UserManager 维护会话代次及恢复退避，EmbeddedSessionCookies 管理凭据，ReadHistoryManager 管理本地进度 | 公开请求无 Cookie，认证门处理 401，历史多选绑定会话 |
 | 线路、内容和通知 | DohManager 发布解析器，EmbeddedClientManager 管理 SDK 客户端，OfficialApiSignature 签名，NotificationUnreadCoordinator 汇总未读 | Retrofit 处理公开设置和推荐，SDK 处理活动会话。登录、通知和章节响应格式不同 |
@@ -37,7 +37,29 @@
 | 公开客户端 | 仅 promote 和 setting 两个 GET 契约。删除原始类型请求体工厂、标量转换器和同名 Retrofit 包装类，createPublicRetrofit 负责装配。Koin 测试通过真实模块解析两个服务，MockWebServer 覆盖两条路径和换域 Cookie 隔离 | 已迁移 |
 | 规则复查 | 补齐根包函数、星号导入和受限符号检查。核心模型、公开协议、交互、UI 数据和远程分页各有明确限制。支持按模块输出直接上下游图。Gradle 改用注册式任务 API，删除已停用的 Lint 报告开关和 RenderScript 配置 | 已迁移 |
 
-## 待确认
+## 复查与验证
 
-- 自定义 SAF 目录的“清除下载”是否应删除用户可见的文件，以及如何区分用户自行放入的文件。保留现有清理范围。
-- 数据库重建、备份格式变更和登录协议切换涉及持久化或服务端兼容，当前不做迁移。
+用本次同一套包划分和扫描器对比两个源码树。模块数增加来自明确划分的协议和 UI 包，Gradle 仍只有一个应用模块。模块边按不同的来源与目标组合计数。
+
+| 项目 | 基线 | 本轮结果 |
+| --- | ---: | ---: |
+| 主源码 Kotlin 文件 | 466 | 466 |
+| 主源码行数 | 61,337 | 60,733 |
+| 包级模块 | 58 | 59 |
+| 有向模块边 | 343 | 338 |
+| 含环强连通分量 | 3 | 0 |
+| JVM 测试通过 | 1,093 | 1,100 |
+| 开发脚本测试通过 | 13 | 19 |
+
+- 逐组核对原来的环。阅读协调器依赖阅读契约，转换器与拦截器依赖公开协议，主题和导航使用独立交互层。删除所有旧环白名单。用独立拓扑排序复核 59 个模块。
+- 在临时副本中分别引入核心模型读取存储、阅读原子反向调用协调器、签名依赖客户端、交互反向依赖导航和页面通配导入会话。检查器报告全部 5 处并检出 4 组环。
+- 运行 `python3 -B -m unittest discover -s scripts/tests` 和 `./run-unit-tests.sh`。JVM 零失败、零跳过，androidTest 编译通过。另用 `./gradlew :app:assembleDebug` 完成 Debug 打包。此次未运行真机测试。
+- 生产数据库维持 Room v5，备份读取 v1–v4。保留隐藏的 `backupRestore` 路由、AVS / JWT 会话边界和系统备份排除配置。未改版本、签名配置或发布工作流。
+
+## 后续任务池
+
+| 状态 | 事项 | 继续条件 |
+| --- | --- | --- |
+| 待产品确认 | 自定义 SAF 目录的“清除下载”是否应删除用户可见的文件 | 先定义文件归属和用户确认方式。当前清理范围不变 |
+| 待设备验证 | 检查封面回程动画、滚动加载、切后台下载和 Room 查询 | 使用 [真机测试流程](instrumented-tests.md) 核对系统交互、并发与真实数据库 |
+| 保留兼容 | 设置页已隐藏旧备份入口，仍存在旧路由和历史格式 | 若有明确下线计划，先核对存量备份和恢复入口，再单独评估迁移 |
