@@ -55,33 +55,24 @@ internal fun ComicDetailResponse.toComic(): Comic {
     )
 }
 
-internal fun ComicListResponse.toComicList(): List<Comic> {
-    return content.map {
-        Comic(
-            id = it.id.toInt(),
-            name = it.name,
-            authorList = listOf(it.author),
-            description = it.description ?: "",
-            readCount = 0,
-            likeCount = 0,
-            commentCount = 0,
-            tagList = if (!it.tags.isNullOrEmpty()) {
-                it.tags.filter { t -> t.isNotBlank() }.distinct()
-            } else {
-                listOfNotNull(
-                    it.category.title,
-                    it.category_sub.title
-                ).filter { title -> title.isNotBlank() }.distinct()
-            },
-            roleList = listOf(),
-            workList = listOf(),
-            isCollect = false,
-            relateComicList = listOf(),
-            comicChapterList = listOf(),
-            price = 0,
-            isBuy = false,
-        )
-    }
+/** 列表卡片不使用远端收藏标记。详情与本地收藏快照各自负责完整状态。 */
+private fun comicCard(
+    id: String,
+    name: String,
+    author: String,
+    description: String?,
+    tags: List<String> = emptyList(),
+): Comic = Comic.create(
+    id = id.toInt(),
+    name = name,
+    authorList = listOf(author),
+    description = description.orEmpty(),
+    tagList = tags.filter { it.isNotBlank() }.distinct(),
+)
+
+internal fun ComicListResponse.toComicList(): List<Comic> = content.map {
+    val tags = it.tags.orEmpty().ifEmpty { listOfNotNull(it.category.title, it.category_sub.title) }
+    comicCard(it.id, it.name, it.author, it.description, tags)
 }
 
 internal fun CommentListResponse.toCommentList(): List<Comment> {
@@ -105,25 +96,8 @@ private fun CommentListResponse.ListItem.toComment(): Comment = Comment(
     sourceBlogId = BID.orEmpty()
 )
 
-internal fun HomeSwiperComicListItemResponse.ListItem.toComic(): Comic {
-    return Comic(
-        id = id.toInt(),
-        name = name,
-        authorList = listOf(author),
-        description = description ?: "",
-        readCount = 0,
-        likeCount = 0,
-        commentCount = 0,
-        tagList = listOf(),
-        roleList = listOf(),
-        workList = listOf(),
-        isCollect = false,
-        relateComicList = listOf(),
-        comicChapterList = listOf(),
-        price = 0,
-        isBuy = false,
-    )
-}
+internal fun HomeSwiperComicListItemResponse.ListItem.toComic(): Comic =
+    comicCard(id, name, author, description)
 
 internal fun HomeSwiperComicListItemResponse.toHomeComicSwiperItem(): HomeComicSwiperItem {
     return HomeComicSwiperItem(
@@ -133,29 +107,8 @@ internal fun HomeSwiperComicListItemResponse.toHomeComicSwiperItem(): HomeComicS
     )
 }
 
-internal fun UserHistoryComicListResponse.toComicList(): List<Comic> {
-    return list.map {
-        Comic(
-            id = it.id.toInt(),
-            name = it.name,
-            authorList = listOf(it.author),
-            description = it.description ?: "",
-            readCount = 0,
-            likeCount = 0,
-            commentCount = 0,
-            tagList = listOfNotNull(
-                it.category.title,
-                it.category_sub.title
-            ).filter { title -> title.isNotBlank() }.distinct(),
-            roleList = listOf(),
-            workList = listOf(),
-            isCollect = false,
-            relateComicList = listOf(),
-            comicChapterList = listOf(),
-            price = 0,
-            isBuy = false,
-        )
-    }
+internal fun UserHistoryComicListResponse.toComicList(): List<Comic> = list.map {
+    comicCard(it.id, it.name, it.author, it.description, listOfNotNull(it.category.title, it.category_sub.title))
 }
 
 internal fun UserHistoryCommentListResponse.toCommentList(): List<Comment> {
@@ -186,29 +139,8 @@ internal fun WeekResponse.toWeekData() = WeekData(
     typeList = type.map { it.id to it.title }
 )
 
-internal fun WeekRecommendComicResponse.toComicList(): List<Comic> {
-    return list.map {
-        Comic(
-            id = it.id.toInt(),
-            name = it.name,
-            authorList = listOf(it.author),
-            description = it.description ?: "",
-            readCount = 0,
-            likeCount = 0,
-            commentCount = 0,
-            tagList = listOfNotNull(
-                it.category.title,
-                it.category_sub.title
-            ).filter { title -> title.isNotBlank() }.distinct(),
-            roleList = listOf(),
-            workList = listOf(),
-            isCollect = false,
-            relateComicList = listOf(),
-            comicChapterList = listOf(),
-            price = 0,
-            isBuy = false,
-        )
-    }
+internal fun WeekRecommendComicResponse.toComicList(): List<Comic> = list.map {
+    comicCard(it.id, it.name, it.author, it.description, listOfNotNull(it.category.title, it.category_sub.title))
 }
 
 private fun String?.toIntOrZero(): Int = this?.toIntOrNull() ?: 0
