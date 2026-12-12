@@ -269,7 +269,7 @@ internal fun bucketCoverDimensionPx(px: Int): Int {
     return px
 }
 
-private val COVER_DIMENSION_BUCKETS = intArrayOf(180, 240, 320, 480, 640, 960)
+private val COVER_DIMENSION_BUCKETS = intArrayOf(96, 120, 144, 180, 192, 240, 320, 480, 640, 960)
 
 internal data class CompletedCover(val painter: Painter, val dataSource: DataSource)
 

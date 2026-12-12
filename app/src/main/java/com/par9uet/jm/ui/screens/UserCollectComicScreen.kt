@@ -33,7 +33,7 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import coil.compose.AsyncImage
 import com.par9uet.jm.R
 import com.par9uet.jm.ui.components.Comic
-import com.par9uet.jm.ui.components.PrefetchDiskCoversBelowViewport
+import com.par9uet.jm.ui.components.PrefetchGridCovers
 import com.par9uet.jm.ui.components.PullRefreshAndLoadMoreGrid
 import com.par9uet.jm.ui.components.adaptiveComicGridCells
 import com.par9uet.jm.ui.components.comicGridMinCellSize
@@ -96,14 +96,10 @@ internal fun UserCollectComicScreen(
         itemCount = favoriteItemCount,
         appendComplete = favoriteAppendComplete,
     )
-    PrefetchDiskCoversBelowViewport(
+    PrefetchGridCovers(
         gridState = gridState,
-        itemCount = favoriteItemCount,
-        comicIdAt = { index ->
-            collectComicLazyPagingItems.peek(index)?.let { c ->
-                c.seriesId.toIntOrNull()?.takeIf { it > 0 } ?: c.id
-            }
-        },
+        comics = collectComicLazyPagingItems.itemSnapshotList,
+        headerCount = if (collectComicLazyPagingItems.loadState.refresh is LoadState.Error) 1 else 0,
     )
     val pullRevealPadding = 36.dp * pullDownState.progress
     val gridModifier = Modifier

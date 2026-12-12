@@ -10,18 +10,23 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.platform.LocalContext
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.par9uet.jm.coil.CoverWorkGate
 import com.par9uet.jm.coil.CoverWorkGateParameter
 import com.par9uet.jm.coil.jmCoverCacheKey
+import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.roundToInt
 
 /** Retained pager pages keep their state, but only pages intersecting the viewport load covers. */
 internal val LocalCoverWorkActive = compositionLocalOf { true }
@@ -59,64 +64,75 @@ internal fun coverItemVisibility(viewport: State<IntRange>, layoutIndex: Int): S
 internal fun isCoverPageVisible(page: Int, currentPage: Int, offsetFraction: Float): Boolean =
     kotlin.math.abs(currentPage - page + offsetFraction) < 1f
 
-/**
- * 列表静止时，对可视区下方 1–2 行已命中本地磁盘/缩略图缓存的封面做低开销内存预解码。
- * 强制 `networkCachePolicy(CachePolicy.DISABLED)`，绝不触发离屏网络下载；
- * 向下滑动时这些行直接命中内存缓存瞬时出图，跳过解码与淡入。
- */
-@Composable
-internal fun PrefetchDiskCoversBelowViewport(
-    gridState: LazyGridState,
+/** Nearest first, excluding full-span headers/footers and unloaded paging placeholders. */
+internal fun coverPrefetchIndices(
+    edge: Int,
+    columns: Int,
     itemCount: Int,
-    comicIdAt: (Int) -> Int?,
+    backward: Boolean,
+): IntProgression {
+    val count = (columns * 2).coerceAtMost(18)
+    return if (backward) (edge - 1) downTo maxOf(0, edge - count)
+    else (edge + 1)..minOf(itemCount - 1, edge + count)
+}
+
+internal data class CoverPrefetchWindow(val width: Int, val ids: List<Int>)
+
+internal suspend fun Flow<CoverPrefetchWindow?>.warmGridCovers(load: suspend (Int, Int) -> Unit) {
+    collectLatest { window ->
+        if (window == null) return@collectLatest
+        delay(180L)
+        // One structured request at a time. A new gesture cancels both delay and in-flight work.
+        for (id in window.ids) load(id, window.width)
+    }
+}
+
+@Composable
+internal fun PrefetchGridCovers(
+    gridState: LazyGridState,
+    comics: List<Comic?>,
+    headerCount: Int = 0,
 ) {
     val env = LocalCoverPipelineEnvironment.current ?: return
-    val active = LocalCoverWorkActive.current
+    if (!LocalCoverWorkActive.current || comics.isEmpty()) return
     val remoteHost = LocalRemoteImageHost.current
     val context = LocalContext.current
+    val latest by rememberUpdatedState(comics)
 
-    LaunchedEffect(gridState, active, itemCount, remoteHost, env.imageLoader, env.networkGeneration) {
-        if (!active || itemCount <= 0) return@LaunchedEffect
+    LaunchedEffect(gridState, headerCount, remoteHost, env, context) {
+        val gate = CoverWorkGate()
         snapshotFlow {
-            if (gridState.isScrollInProgress) null
-            else {
-                val visible = gridState.layoutInfo.visibleItemsInfo
-                val last = visible.lastOrNull() ?: return@snapshotFlow null
-                val columns = visible.groupBy { it.offset.y }.values
-                    .maxOfOrNull { it.size }
-                    ?.coerceIn(1, 12) ?: 3
-                Triple(last.index, last.size.width, columns)
-            }
-        }.distinctUntilChanged().collect { anchor ->
-            if (anchor == null) return@collect
-            // 等首屏可见卡片先完成解码，再预热下方约 2 行（随手机/平板实际列数自适应）。
-            delay(180L)
-            if (gridState.isScrollInProgress) return@collect
-            val (lastIndex, itemW, columns) = anchor
-            val targetW = bucketCoverDimensionPx(itemW.coerceAtLeast(180))
-            val targetH = bucketCoverDimensionPx((targetW * 4) / 3)
-            val prefetchCount = (columns * 2).coerceIn(6, 18)
-            val gate = CoverWorkGate(active = true, visible = true, scrolling = false)
-            val start = (lastIndex + 1).coerceAtLeast(0)
-            val end = minOf(itemCount - 1, lastIndex + prefetchCount)
-            for (index in start..end) {
-                if (gridState.isScrollInProgress) break
-                val comicId = comicIdAt(index) ?: continue
-                val url = env.resolver.coverUrls(comicId, remoteHost).firstOrNull() ?: continue
-                val cacheKey = jmCoverCacheKey(comicId)
-                env.imageLoader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .memoryCacheKey(cacheKey)
-                        .diskCacheKey(cacheKey)
-                        .networkCachePolicy(CachePolicy.DISABLED)
-                        .allowRgb565(true)
-                        .precision(Precision.INEXACT)
-                        .size(targetW, targetH)
-                        .setParameter(CoverWorkGateParameter, gate, memoryCacheKey = null)
-                        .build()
-                )
-            }
+            if (gridState.isScrollInProgress) return@snapshotFlow null
+            val layout = gridState.layoutInfo
+            val backward = gridState.lastScrolledBackward
+            val visible = layout.visibleItemsInfo
+            val edge = (if (backward) visible.firstOrNull() else visible.lastOrNull())
+                ?: return@snapshotFlow null
+            val items = latest
+            val index = edge.index - headerCount
+            if (index !in items.indices || edge.size.width <= 0) return@snapshotFlow null
+            val indices = coverPrefetchIndices(index, layout.maxSpan, items.size, backward)
+            val ids = indices.mapNotNull { items[it]?.coverComicId }.distinct()
+            CoverPrefetchWindow(edge.size.width, ids)
+        }.warmGridCovers { id, width ->
+            val url = env.resolver.coverUrls(id, remoteHost).firstOrNull() ?: return@warmGridCovers
+            val cacheKey = jmCoverCacheKey(id)
+            // Match the measured 3:4 slot before bucketing either axis. Never warm via network
+            // or schedule thumbnail writes that could outlive this idle window.
+            env.imageLoader.execute(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .memoryCacheKey(cacheKey)
+                    .diskCacheKey(cacheKey)
+                    .diskCachePolicy(CachePolicy.READ_ONLY)
+                    .networkCachePolicy(CachePolicy.DISABLED)
+                    .allowRgb565(true)
+                    .precision(Precision.INEXACT)
+                    .scale(Scale.FILL)
+                    .size(bucketCoverDimensionPx(width), bucketCoverDimensionPx((width / 0.75f).roundToInt()))
+                    .setParameter(CoverWorkGateParameter, gate, memoryCacheKey = null)
+                    .build()
+            )
         }
     }
 }
