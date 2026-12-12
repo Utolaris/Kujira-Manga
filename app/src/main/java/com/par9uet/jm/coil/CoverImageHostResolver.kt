@@ -87,7 +87,7 @@ class CoverImageHostResolver internal constructor(
 
     internal fun candidateHosts(remoteHost: String?): List<String> {
         hostHealth.registerHost(remoteHost)
-        return hostHealth.orderedHosts(normalizeJmImageHost(remoteHost))
+        return hostHealth.orderedHosts(remoteHost)
             .take(maxCandidates.coerceAtLeast(1))
     }
 

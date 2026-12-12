@@ -76,6 +76,11 @@ internal class JmImageHostHealthStore(
         var failedAtMillis: Long = 0L,
     )
 
+    // One immutable ranking for a run of covers. Writers invalidate it under the same lock.
+    // During cooldown the order also depends on time, so it is recomputed on demand.
+    private data class Ranking(val origin: String?, val hosts: List<String>)
+    private var ranking: Ranking? = null
+
     private val staticHosts = knownHosts.mapNotNull(::normalizeJmImageHost).distinct()
     private val configuredHosts = LinkedHashSet<String>()
     private val hostStates = ConcurrentHashMap<String, HostState>()
@@ -85,11 +90,15 @@ internal class JmImageHostHealthStore(
     override val preferredHost: StateFlow<String?> = _preferredHost.asStateFlow()
     override val networkGeneration: StateFlow<Long> = _networkGeneration.asStateFlow()
 
+    private fun normalizedHost(raw: String?): String? =
+        if (raw in staticHosts || raw in configuredHosts) raw else normalizeJmImageHost(raw)
+
     @Synchronized
     override fun registerHost(rawHost: String?): Boolean {
-        val host = normalizeJmImageHost(rawHost) ?: return false
+        val host = normalizedHost(rawHost) ?: return false
         if (host in staticHosts || host in configuredHosts) return false
         if (allHostsLocked().size >= maxHosts.coerceAtLeast(1)) return false
+        ranking = null
         configuredHosts += host
         hostStates.putIfAbsent(host, HostState())
         return true
@@ -97,6 +106,7 @@ internal class JmImageHostHealthStore(
 
     @Synchronized
     fun restore(persistence: JmImageHostPersistence) {
+        ranking = null
         persistence.latencies.forEach { (rawHost, saved) ->
             val host = normalizeJmImageHost(rawHost) ?: return@forEach
             if (saved.latencyMillis !in 1..MAX_JM_IMAGE_HOST_LATENCY_MILLIS) return@forEach
@@ -114,27 +124,34 @@ internal class JmImageHostHealthStore(
 
     @Synchronized
     override fun orderedHosts(originHost: String?): List<String> {
-        val origin = normalizeJmImageHost(originHost)
+        val origin = normalizedHost(originHost)
+        ranking?.let { if (it.origin == origin) return it.hosts }
         val hosts = buildList {
             addAll(allHostsLocked())
             origin?.let(::add)
         }.distinct()
         val now = clockMillis()
-        return orderJmImageHosts(
+        val failures = hosts.associateWith { hostStates[it]?.failedAtMillis ?: 0L }
+        val ordered = orderJmImageHosts(
             candidates = hosts,
             originHost = origin,
             preferredHost = _preferredHost.value,
             latencyMillis = hosts.associateWith { hostStates[it]?.latencyMillis },
-            failedAtMillis = hosts.associateWith { hostStates[it]?.failedAtMillis ?: 0L },
+            failedAtMillis = failures,
             nowMillis = now,
             cooldownMillis = cooldownMillis,
         )
+        if (failures.values.any { it > 0L && now - it < cooldownMillis }) return ordered
+        val result = Ranking(origin, java.util.Collections.unmodifiableList(ordered))
+        ranking = result
+        return result.hosts
     }
 
     @Synchronized
     override fun recordLatencySample(rawHost: String?, ttfbMillis: Long) {
         val host = normalizeJmImageHost(rawHost) ?: return
         if (host !in allHostsLocked()) return
+        ranking = null
         hostStates.getOrPut(host) { HostState() }.apply {
             failedAtMillis = 0L
             latencyMillis = jmImageHostLatencyEwma(
@@ -157,13 +174,16 @@ internal class JmImageHostHealthStore(
         state.failedAtMillis = 0L
         val previousPreferredHost = _preferredHost.value
         _preferredHost.value = fastestHealthyHostLocked()
-        return wasCooling || previousPreferredHost != _preferredHost.value
+        val changed = wasCooling || previousPreferredHost != _preferredHost.value
+        if (changed) ranking = null
+        return changed
     }
 
     @Synchronized
     override fun recordHostFailure(rawHost: String?) {
         val host = normalizeJmImageHost(rawHost) ?: return
         if (host !in allHostsLocked()) return
+        ranking = null
         hostStates.getOrPut(host) { HostState() }.failedAtMillis = clockMillis()
         if (_preferredHost.value == host) {
             _preferredHost.value = fastestHealthyHostLocked()
@@ -174,6 +194,7 @@ internal class JmImageHostHealthStore(
     fun recordProbeFailure(rawHost: String?) {
         val host = normalizeJmImageHost(rawHost) ?: return
         if (host !in allHostsLocked()) return
+        ranking = null
         hostStates.getOrPut(host) { HostState() }.apply {
             probedAtMillis = clockMillis()
             failedAtMillis = probedAtMillis
@@ -185,6 +206,7 @@ internal class JmImageHostHealthStore(
 
     @Synchronized
     fun onNetworkChanged() {
+        ranking = null
         hostStates.values.forEach { state ->
             state.latencyMillis = null
             state.probedAtMillis = 0L

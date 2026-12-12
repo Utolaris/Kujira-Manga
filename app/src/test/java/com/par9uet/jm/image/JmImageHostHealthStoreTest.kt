@@ -4,9 +4,30 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class JmImageHostHealthStoreTest {
+    @Test
+    fun adjacentCoversShareOrderingUntilTheOriginOrHealthChanges() {
+        val store = store(maxHosts = 3)
+        val original = store.orderedHosts("a.example")
+        assertSame(original, store.orderedHosts("https://a.example/"))
+        assertEquals("b.example", store.orderedHosts("b.example").first())
+        store.registerHost("c.example")
+        assertEquals(3, store.orderedHosts("b.example").size)
+        store.recordLatencySample("c.example", 15L)
+        assertEquals("c.example", store.orderedHosts("b.example").first())
+        store.recordProbeFailure("c.example")
+        assertEquals("b.example", store.orderedHosts("b.example").first())
+        store.recordHealthy("c.example")
+        assertEquals("c.example", store.orderedHosts("b.example").first())
+        store.onNetworkChanged()
+        assertEquals("b.example", store.orderedHosts("b.example").first())
+        store.recordHostFailure("b.example")
+        assertEquals("a.example", store.orderedHosts("b.example").first())
+    }
+
     @Test
     fun healthyHostOutranksCoolingHost() {
         val clock = MutableClock(10_000L)
