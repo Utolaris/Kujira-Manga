@@ -1,7 +1,6 @@
 package com.par9uet.jm.retrofit.converter
 
 import com.google.gson.Gson
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.reflect.TypeToken
 import com.par9uet.jm.core.network.ResponseWrapper
@@ -26,12 +25,10 @@ class ResponseConverterFactory(
             val json = gson.fromJson(body, JsonObject::class.java)
             val code = json["code"].asInt
             if (code == 200) {
-                // code=200 时，即使 data 为 null 也视为成功（如点赞接口不返回 data）
+                // 保留成功响应中为空的 data。
                 if (json["data"] != null && !json["data"].isJsonNull) {
                     val encryptedData = json["data"].asString
-                    val decryptedData = decryptData(encryptedData)
-                    val data = gson.fromJson(decryptedData, JsonElement::class.java)
-                    json.add("data", data)
+                    json.add("data", decryptData(encryptedData))
                 }
                 val result = elementAdapter.fromJsonTree(json)
                 return@Converter result

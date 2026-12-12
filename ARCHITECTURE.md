@@ -117,7 +117,7 @@ data/ repository/ retrofit/   历史命名保留
   - 手动与冷启动清理共用 `CacheCleanupOperations` 单 Mutex；封面与阅读缓存分别走 Coil 日志协议与 `ReaderImagePipeline.clearDiskCache` 代次协议，不直删活跃目录。
   - 自定义 SAF 下载目录字节通过 `ExternalDownloadSize` **同时并入 `DOWNLOAD` 与 `ALL`**，授权失效必须透出错误而非静默返回 0。**已知缺口**：`DownloadManager.clearDownloadedCache` 尚未删除自定义 SAF 路径下的下载文件。
 - **阅读器链路**：`ReaderImagePipeline` (L2) → `ReaderSourceLoader` (L3) → `ReaderBitmapCache` + `ReaderImageDiskCache` (L4，源文件与解码文件留在同一原子以保清理锁序与代次原子性)。ViewModel 只读根包 ReaderPagePipeline，具体管线由 di 绑定。ReaderConcurrencyPolicy 统一计算解码、网络和后台槽位。
-  内置章节页表主备竞速时，取消直接传到落败线路的 HTTP 请求，备用结果不等待同步 SDK 退出。
+  内置章节页表主备竞速时，取消直接传到落败线路的 HTTP 请求，备用结果不等待同步 SDK 退出。图片请求在响应头交接时被取消，也必须关闭响应并释放网络槽位。
 - **首页 / 历史 / 收藏 / 语言 / 过滤**：
   - 首页 `/promote` 在 `ComicRepositoryImpl` 排除栏目 `1001`（书库）/ `1002`（小说）；首屏仅加载当前选中栏目；失败按 2 / 5 / 15 / 30 / 60s 退避且不缓存空结果。
   - 远端历史仅单次 `getWatchHistory(1)`（官方上限 20 条无翻页）；展示时用本机 `ReadHistoryManager` 合并为合集卡片，删除必须提交原始服务端章节 id。
@@ -140,11 +140,11 @@ data/ repository/ retrofit/   历史命名保留
 5. **历史会话归属**（`ui/viewModel/UserViewModel`）：历史列表与多选绑定 `UserManager.sessionState`，切号/登出立即清空并取消在途请求，陈旧选择零提交。
 6. **引导不得绕锁**（`App` / `LocalSettingManager` / `WelcomeScreen`）：启用应用锁时不展示引导；恢复备份不得将 `onboardingCompleted` 打回 `false`。
 7. **应用锁加锁与截屏策略**（`App.kt`）：启用应用锁时 `ON_PAUSE` 与 `ON_STOP` 均立即 `isLocked = true`；`FLAG_SECURE` 仅在 `isLocked == true` 时添加、解锁后立即清除。
-8. **内置 API 共享执行器**（`network/EmbeddedClientManager` / `EmbeddedTaskExecutor`）：候选客户端共用进程级 `clientExecutor`，`close()` 不得关闭它；构造期异步 `execute()` 抛出的 `JmComicException` 必须在 execute 边界兜住，防止杀进程。共享客户端仅在 GET 和 HEAD 上应用 `EmbeddedReadPolicy.kt` 的重试规则。登录候选只使用活动和登录域名。内容选路的兜底池不得用于认证头注入。
+8. **内置 API 共享执行器**（`network/EmbeddedClientManager` / `EmbeddedTaskExecutor`）：候选客户端共用进程级 `clientExecutor`，`close()` 不得关闭它；构造期异步 `execute()` 抛出的 `JmComicException` 必须在 execute 边界兜住，防止杀进程。共享客户端仅在 GET 和 HEAD 上应用 `EmbeddedReadPolicy.kt` 的重试规则。登录候选只使用活动和登录域名。收藏、收藏夹和历史记录重试时只选会话可信域名；公开内容的兜底池不得用于认证头注入。
 9. **DoH 解析器发布顺序**（`network/DohManager`）：`ensureResolver()` 为 `@Synchronized`，先发布 `resolverKey` 再建客户端，读者取同一把锁；`init()` 复用首屏已有 resolver，不得调用 `rebuildResolver()` 掐断在途阅读连接。
 10. **自动恢复失败不丢身份**（`session/UserManager`）：仅 HTTP 401 或明确业务码 401 触发恢复（禁凭文案或 FormBody 空参判定）；恢复失败保留账号与 Cookie，返回 `Network` + `TemporaryFailure` 并按 30 / 60 / 120 / 240s（封顶 5 分钟）退避；独立登录客户端仅继承可信域的 `__cflb`、不继承 AVS，且禁用 SDK 重试。
 11. **会话令牌单写者**（`network/EmbeddedSessionCookies`）：`AVS` 仅允许由登录流程写入加密 `auth_session_v2` 记录；JWT 仅发往当前可信 HTTPS API 域名，域名下发等外部请求不带 AVS / JWT；响应侧合并及登录候选客户端均剥离 `Set-Cookie: AVS` 防止公开响应污染；退出登录须确认不依赖 Keystore 的撤销标记落盘后再清内存与旧记录。
-12. **官方 API 签名**（`core/network/OfficialApiSignature`）：SDK 与 Retrofit 统一使用官方 Token 密钥、版本与 `md5(timestamp + secret)` 算法；公开 Retrofit 端点由 `retrofit/protocol/PublicApiSignature` 固定进程时间戳，拦截器和转换器只读该快照，客户端无 Cookie 状态。SDK 保留原始请求时间戳以匹配内部解密，表单 POST 走 multipart FormData。
+12. **官方 API 签名**（`core/network/OfficialApiSignature`）：SDK 与 Retrofit 统一使用官方 Token 密钥、版本与 `md5(timestamp + secret)` 算法；公开 Retrofit 端点由 `retrofit/protocol/PublicApiSignature` 固定进程时间戳，拦截器和转换器只读该快照，客户端无 Cookie 状态。公开响应按主盐、备用盐依次解密，结果须为 JSON 数组、对象或 null。SDK 保留原始请求时间戳以匹配内部解密，表单 POST 走 multipart FormData。
 13. **下载目录不做 `.nomedia` 屏蔽**：绝不能向用户选定下载目录写入 `.nomedia`（会导致系统文件管理器隐藏漫画）；若日后在私有 `cacheDir` 恢复相册屏蔽，须另行隔离。
 14. **诊断与系统备份隐私**：登录日志经严格 JSON 解析递归脱敏敏感字段及加密 `data`；系统云备份与设备迁移排除 Room DB、导出日志、加密 preferences 与未授权下载目录 URI。
 

@@ -7,15 +7,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
@@ -91,14 +92,15 @@ internal class ReaderRemoteFetcher(
         acquirePermit: suspend () -> ReaderNetworkPermit,
         shouldPreempt: () -> Boolean,
     ): ReaderRemoteAttempt = supervisorScope {
-        val primary = async(start = CoroutineStart.DEFAULT) {
-            openCandidate(
-                url = primaryUrl,
-                candidate = ReaderRemoteCandidate.PRIMARY,
-                acquirePermit = acquirePermit,
-                shouldPreempt = shouldPreempt,
-            )
+        val hedge = coroutineContext.job
+        fun open(url: String, candidate: ReaderRemoteCandidate) = async {
+            openCandidate(url, candidate, acquirePermit, shouldPreempt).onSuccess { opened ->
+                // Cancellation can discard an async result before select/await takes ownership.
+                // The race outlives both children; close is idempotent after a normal read.
+                hedge.invokeOnCompletion { opened.close() }
+            }
         }
+        val primary = open(primaryUrl, ReaderRemoteCandidate.PRIMARY)
         val earlyPrimary = if (delayMillis > 0L) {
             withTimeoutOrNull(delayMillis) { primary.await() }
         } else {
@@ -116,14 +118,7 @@ internal class ReaderRemoteFetcher(
             ).getOrThrow()
         }
 
-        val secondary = async(start = CoroutineStart.DEFAULT) {
-            openCandidate(
-                url = secondaryUrl,
-                candidate = ReaderRemoteCandidate.SECONDARY,
-                acquirePermit = acquirePermit,
-                shouldPreempt = shouldPreempt,
-            )
-        }
+        val secondary = open(secondaryUrl, ReaderRemoteCandidate.SECONDARY)
         val first = select<OpenedSelection> {
             primary.onAwait { OpenedSelection(it, secondary, secondaryUrl, ReaderRemoteCandidate.SECONDARY) }
             secondary.onAwait { OpenedSelection(it, primary, primaryUrl, ReaderRemoteCandidate.PRIMARY) }
@@ -217,6 +212,7 @@ internal class ReaderRemoteFetcher(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun awaitResponse(
         call: Call,
         shouldPreempt: () -> Boolean,
@@ -252,6 +248,8 @@ internal class ReaderRemoteFetcher(
             if (!delivered) {
                 call.cancel()
                 completed.cancel()
+                // The callback may have won complete() just before the waiter was cancelled.
+                if (!completed.isCancelled) completed.getCompleted().close()
             }
         }
     }
@@ -402,8 +400,11 @@ internal class ReaderRemoteFetcher(
 
         fun close() {
             if (!closed.compareAndSet(false, true)) return
-            response.close()
-            permit.close()
+            try {
+                response.close()
+            } finally {
+                permit.close()
+            }
         }
     }
 

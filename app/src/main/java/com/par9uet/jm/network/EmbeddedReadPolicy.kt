@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -74,6 +75,13 @@ internal class EmbeddedApiHostPacer(
     }
 }
 
+private val SESSION_READ_PATHS = setOf("/favorite", "/favorite_folder", "/watch_list")
+
+/** 收藏和历史读请求只能切到能携带当前会话的线路，静态内容兜底池不参与。 */
+internal fun readRetryDomains(url: HttpUrl, pinned: Set<String>, active: Collection<String>): Set<String> =
+    if (url.encodedPath.trimEnd('/') in SESSION_READ_PATHS) pinned + active
+    else contentApiDomains(pinned, active)
+
 /**
  * 仅对幂等读请求（GET / HEAD）执行重试，绝不重放 POST / PUT / DELETE / PATCH 等写操作
  * （如收藏切换、发表评论、签到），避免响应丢失时把服务端状态来回翻转。
@@ -86,7 +94,7 @@ internal class IdempotentReadRetryInterceptor(
     private val maxRetries: Int = 3,
     private val backoffScheduleMs: LongArray = DEFAULT_BACKOFF_MS,
     private val jitterMaxMs: Long = DEFAULT_JITTER_MAX_MS,
-    private val alternateHostsProvider: (failedHost: String) -> List<String> = { emptyList() },
+    private val alternateHostsProvider: (failedUrl: HttpUrl) -> List<String> = { emptyList() },
     private val sleepFn: (Long) -> Unit = Thread::sleep,
     private val jitterProvider: (Long) -> Long = { bound ->
         if (bound <= 0L) 0L else java.util.concurrent.ThreadLocalRandom.current().nextLong(bound + 1L)
@@ -132,7 +140,7 @@ internal class IdempotentReadRetryInterceptor(
             }
 
             val nextHost = if (shouldFailoverHost && isFailoverEligibleRead(originalRequest)) {
-                alternateHostsProvider(currentRequest.url.host)
+                alternateHostsProvider(currentRequest.url)
                     .firstOrNull { it.lowercase() !in triedHosts }
             } else {
                 null
@@ -199,12 +207,7 @@ internal class IdempotentReadRetryInterceptor(
             "/random_recommend",
             "/serialization",
             "/setting",
-            // 收藏夹与历史记录读接口同样会命中单域名 5xx 限流；切域仅在 500..599 / IOException 时触发，
-            // 401 绝不切域，仍走原有鉴权恢复链路。
-            "/favorite",
-            "/favorite_folder",
-            "/watch_list",
-        )
+        ) + SESSION_READ_PATHS
 
         private fun isIdempotentReadMethod(method: String): Boolean {
             return method.equals("GET", ignoreCase = true) ||

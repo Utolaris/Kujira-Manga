@@ -67,6 +67,20 @@ class EmbeddedReadPolicyTest {
     }
 
     @Test
+    fun sessionReadsRetryOnlyOnHostsThatReceiveAuthHeaders() {
+        val trusted = setOf("primary.test", "backup.test")
+        val active = listOf("primary.test")
+        fun candidates(path: String): Set<String> {
+            val url = Request.Builder().url("https://primary.test$path").build().url
+            return readRetryDomains(url, trusted, active)
+        }
+        for (path in listOf("/favorite", "/favorite_folder/?page=1", "/watch_list")) {
+            assertEquals(trusted, candidates(path))
+        }
+        assertEquals(contentApiDomains(trusted, active), candidates("/chapter"))
+    }
+
+    @Test
     fun `status and path determine whether a retry can switch hosts`() {
         fun attempts(status: Int, path: String = "/album"): List<Request> {
             val seen = mutableListOf<Request>()

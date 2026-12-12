@@ -471,10 +471,10 @@ class EmbeddedClientManager(
             .apply {
                 if (domainPinning != null) {
                     addInterceptor(IdempotentReadRetryInterceptor(
-                        alternateHostsProvider = { failedHost ->
+                        alternateHostsProvider = { failedUrl ->
                             orderAlternateContentDomains(
-                                candidates = contentApiDomains(domainPinning.trustedDomains(), domainManager.domains),
-                                failedHost = failedHost,
+                                candidates = readRetryDomains(failedUrl, domainPinning.trustedDomains(), domainManager.domains),
+                                failedHost = failedUrl.host,
                                 preferredHost = contentRoutingState.preferredHostOrNull(),
                             )
                         },
@@ -499,7 +499,9 @@ class EmbeddedClientManager(
                     val response = try {
                         chain.proceed(request)
                     } catch (error: IOException) {
-                        domainPinning?.onTransportFailure(host)
+                        if (!chain.call().isCanceled() && !EmbeddedRequestControlScope.isStopped()) {
+                            domainPinning?.onTransportFailure(host)
+                        }
                         throw error
                     }
                     domainPinning?.onAttempt(host, EmbeddedDomainPinning.outcomeForStatus(response.code))

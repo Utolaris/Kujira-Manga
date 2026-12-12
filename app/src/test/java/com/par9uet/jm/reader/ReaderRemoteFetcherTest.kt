@@ -7,7 +7,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -35,6 +37,38 @@ class ReaderRemoteFetcherTest {
     @After
     fun tearDown() {
         servers.forEach { server -> runCatching { server.close() } }
+    }
+
+    @Test
+    fun cancellationAtHeaderHandoffReleasesTheNetworkSlot() = runBlocking {
+        val primary = server(MockResponse.Builder().body("PRIMARY").build())
+        val held = AtomicInteger()
+        lateinit var load: Job
+        val fetcher = fetcher(object : ReaderRemoteObserver {
+            override fun onResponseHeaders(
+                url: String,
+                candidate: ReaderRemoteCandidate,
+                elapsedMillis: Long,
+                httpCode: Int,
+            ) {
+                load.cancel()
+            }
+        })
+        load = async(start = CoroutineStart.LAZY) {
+            fetcher.fetchHedged(
+                primaryUrl = primary.url("/primary").toString(),
+                secondaryUrl = primary.url("/secondary").toString(),
+                delayMillis = 5_000L,
+                acquirePermit = {
+                    held.incrementAndGet()
+                    ReaderNetworkPermit { held.decrementAndGet() }
+                },
+                shouldPreempt = { false },
+            )
+        }
+        withTimeout(3_000L) { load.join() }
+        assertTrue(load.isCancelled)
+        assertEquals(0, held.get())
     }
 
     @Test

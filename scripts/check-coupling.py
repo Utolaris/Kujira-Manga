@@ -101,8 +101,8 @@ RULES = [
 
 APP = "com.par9uet.jm."
 REFERENCE = re.compile(
-    r"\b(?:com\.par9uet\.jm|com\.google\.gson|org\.koin|java|androidx|android|kotlinx|coil|okhttp3|retrofit2)"
-    r"(?:(?:\.\w+)+(?:\.\*)?|\.\*)"
+    r"\b(?:com|org|java|androidx|android|kotlinx|coil|okhttp3|retrofit2)"
+    r"(?:\s*\.\s*\w+)+(?:\s*\.\s*\*)?"
 )
 PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
 
@@ -126,7 +126,7 @@ def forbidden_reference(reference, rules):
     name = reference[len(APP):] if reference.startswith(APP) else reference
     # A star import can bring a restricted symbol into scope, but must never inherit
     # a single-symbol exception. Kotlin stars cover only their immediate package.
-    wildcard = name[:-2] if name.endswith(".*") else None
+    wildcard = "" if name == "*" else name[:-2] if name.endswith(".*") else None
     return any(
         any(matches(name, pattern) or
             (not pattern.endswith(".") and pattern.rpartition(".")[0] == wildcard)
@@ -270,27 +270,30 @@ def scan(root=ROOT, violations=None):
         src = module_of(rel.parts[:-1])
         files[src] += 1
         raw = path.read_text(encoding="utf-8")
-        cleaned = strip_kotlin_comments_and_strings(raw)
+        cleaned = re.sub(r"`(\w+)`", r"\1", strip_kotlin_comments_and_strings(raw))
+        package = PACKAGE.search(cleaned)
         lines[src] += len(raw.splitlines())
         if violations is not None:
             rules = list(rules_for(rel.as_posix()))
-            package = PACKAGE.search(cleaned)
             expected = ".".join(("com.par9uet.jm", *rel.parts[:-1]))
             if not package or package[1] != expected or rel.parts[0] == "store":
                 violations.append(f"{rel}: 包名与目录不一致或已停用 ({expected})")
-        for number, line in enumerate(cleaned.splitlines(), 1):
-            line = PACKAGE.sub("", line, count=1)
-            for reference in REFERENCE.findall(line):
-                if violations is not None and forbidden_reference(reference, rules):
-                    violations.append(f"{rel}:{number}: {reference}")
-                if not reference.startswith(APP):
-                    continue
-                parts = reference[len(APP):].split(".")
-                if parts[0] in {"R", "BuildConfig"}:  # Generated symbols are not entry points.
-                    continue
-                dst = module_of([] if len(parts) == 1 or parts[0][0].isupper() else parts)
-                if dst != src:
-                    imports[src][dst] += 1
+        # Kotlin 允许在点号前换行，不能按行拆开全限定引用。
+        for match in REFERENCE.finditer(cleaned):
+            if package and match.start() == package.start(1):
+                continue
+            reference = "".join(match.group().split())
+            if violations is not None and forbidden_reference(reference, rules):
+                number = cleaned.count("\n", 0, match.start()) + 1
+                violations.append(f"{rel}:{number}: {reference}")
+            if not reference.startswith(APP):
+                continue
+            parts = reference[len(APP):].split(".")
+            if parts[0] in {"R", "BuildConfig"}:  # Generated symbols are not entry points.
+                continue
+            dst = module_of([] if len(parts) == 1 or parts[0][0].isupper() else parts)
+            if dst != src:
+                imports[src][dst] += 1
     dependents = defaultdict(set)
     for src, dsts in imports.items():
         for dst in dsts:

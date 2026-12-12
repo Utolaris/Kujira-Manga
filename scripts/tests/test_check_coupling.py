@@ -67,6 +67,22 @@ class CheckCouplingTest(unittest.TestCase):
         self.assertFalse(check_coupling.forbidden_reference("com.par9uet.jm.ui.models.ListPositionMemory", rules))
         self.assertTrue(check_coupling.forbidden_reference("com.par9uet.jm.ui.components.Card", rules))
 
+    def test_qualified_names_span_lines_and_escaped_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "ui/screens/Demo.kt"
+            path.parent.mkdir(parents=True)
+            path.write_text("""package com.par9uet.jm.ui.screens
+val user = com.par9uet.jm.session
+    .UserManager::class
+val settings = com.par9uet.jm.`storage`.LocalSettingManager::class
+""", encoding="utf-8")
+            violations = []
+            imports, _, _, _ = check_coupling.scan(root, violations)
+        self.assertIn("ui/screens/Demo.kt:2: com.par9uet.jm.session.UserManager", violations)
+        self.assertIn("ui/screens/Demo.kt:4: com.par9uet.jm.storage.LocalSettingManager", violations)
+        self.assertEqual({"session": 1, "storage": 1}, dict(imports["ui/screens"]))
+
     def test_root_entries_are_one_module_and_generated_symbols_do_not_form_cycles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -95,6 +111,7 @@ class CheckCouplingTest(unittest.TestCase):
 
     def test_new_boundaries_reject_concrete_dependencies_and_wildcards(self):
         for path, reference in (
+            ("worker/CacheMigrationWorker.kt", "com.par9uet.jm.*"),
             ("ui/screens/Home.kt", "com.par9uet.jm.session.*"),
             ("ui/pagingSource/Search.kt", "com.par9uet.jm.ui.viewModel.SearchViewModel"),
             ("ui/interaction/Back.kt", "com.par9uet.jm.ui.navigation.Route"),
