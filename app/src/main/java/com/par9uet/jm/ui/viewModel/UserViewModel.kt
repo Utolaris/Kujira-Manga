@@ -3,7 +3,7 @@ package com.par9uet.jm.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
+import com.par9uet.jm.ui.pagingSource.remotePagingConfig
 import androidx.paging.cachedIn
 import com.par9uet.jm.contentfilter.filterBlockedComments
 import com.par9uet.jm.data.models.Comic
@@ -18,7 +18,7 @@ import com.par9uet.jm.storage.ContentPreferences
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.session.UserManager
 import com.par9uet.jm.core.model.CommonUIState
-import com.par9uet.jm.ui.pagingSource.HistoryCommentPagingSource
+import com.par9uet.jm.ui.pagingSource.CommentPagingSource
 import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -429,9 +429,9 @@ class UserViewModel(
     }.flatMapLatest { (snapshot, isLocal) ->
             if (isLocal) return@flatMapLatest flowOf(androidx.paging.PagingData.empty())
             Pager(
-                config = PagingConfig(pageSize = 20, prefetchDistance = 6, initialLoadSize = 20),
+                config = remotePagingConfig,
                 pagingSourceFactory = {
-                    HistoryCommentPagingSource(userRepository, snapshot.accountId)
+                    CommentPagingSource { page -> userRepository.getHistoryCommentList(page, snapshot.accountId) }
                 }
             ).flow.cachedIn(viewModelScope)
         }.combine(contentPreferences.blockedCommentKeywords) { pages, keywords ->

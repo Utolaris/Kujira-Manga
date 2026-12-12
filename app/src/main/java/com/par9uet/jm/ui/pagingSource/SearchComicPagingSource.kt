@@ -5,11 +5,9 @@ import androidx.paging.PagingState
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.data.models.ComicSearchOrderFilter
 import com.par9uet.jm.repository.ComicRepository
-import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.contentfilter.normalizeSearchExcludedTags
 import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
-import kotlinx.coroutines.CancellationException
 
 data class SearchComicFilter(
     val order: ComicSearchOrderFilter = ComicSearchOrderFilter.NEWEST,
@@ -53,7 +51,7 @@ class SearchComicPagingSource(
     private val filter: SearchComicFilter,
     private val onFindSingleComicId: (id: Int?) -> Unit = {}
 ) : PagingSource<Int, Comic>() {
-    private val deduplicator = PageItemDeduplicator<Comic> { it.id }
+    private val pages = RemotePages<Comic> { it.id }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
         val currentPage = params.key ?: 1
@@ -66,66 +64,25 @@ class SearchComicPagingSource(
             logError("SearchComicPagingSource", "拒绝空关键词请求 page=$currentPage")
             return LoadResult.Error(IllegalArgumentException("没有可搜索的关键词，请重新输入"))
         }
-        // 请求级日志：搜索链路此前一行都不打，出问题时（关键词没送达、上游返回推荐列表、
-        // 本地过滤把结果吃光）无法从日志区分，只能靠猜。这里记录真正发出去的 query。
-        log(
-            "SearchComicPagingSource",
-            "请求 page=$currentPage order=${filter.order.value} " +
-                "year=[${filter.year}] month=[${filter.month}] query=[$searchQuery]",
-        )
-        // Paging 不会把 load 抛出的异常转换成 LoadState.Error；恢复/刷新时也要兜住请求异常。
-        val result = try {
-            comicRepository.getComicList(
-                currentPage,
-                filter.order,
-                searchQuery,
-                filter.year,
-                filter.month,
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            logError("SearchComicPagingSource", "请求异常 page=$currentPage: ${error.message}")
-            return LoadResult.Error(error)
-        }
-        return when (val data = result) {
-            is NetWorkResult.Error -> {
-                logError(
-                    "SearchComicPagingSource",
-                    "失败 page=$currentPage query=[$searchQuery]: ${data.message}",
-                )
-                LoadResult.Error(Exception(data.message))
-            }
-
-            is NetWorkResult.Success -> {
-                val redirectId = data.data.redirectComicId
-                if (redirectId != null) {
-                    // 服务端已用含 `-tag` 的 query 判定唯一命中，直接跳详情，不再二次校验。
-                    onFindSingleComicId(redirectId)
-                    LoadResult.Page(
-                        data = listOf(),
-                        prevKey = null,
-                        nextKey = null
-                    )
-                } else {
-                    onFindSingleComicId(null)
-                    val list = deduplicator.filter(currentPage, data.data.items)
-                    val total = data.data.total
-                    val isLastPage = data.data.items.size < REMOTE_PAGE_SIZE ||
-                        isLastRemotePage(currentPage, data.data.items.size, total)
-                    log(
-                        "SearchComicPagingSource",
-                        "成功 page=$currentPage query=[$searchQuery] kept=${list.size} " +
-                            "total=[$total] last=$isLastPage",
-                    )
-                    LoadResult.Page(
-                        data = list,
-                        prevKey = if (currentPage == 1) null else currentPage - 1,
-                        nextKey = if (isLastPage) null else currentPage + 1
-                    )
-                }
+        val tag = "SearchComicPagingSource"
+        log(tag, "请求 page=$currentPage order=${filter.order.value} excluded=${excludedTags.size}")
+        val result = loadRemotePage({
+            comicRepository.getComicList(currentPage, filter.order, searchQuery, filter.year, filter.month)
+        }) { response ->
+            onFindSingleComicId(response.redirectComicId)
+            if (response.redirectComicId != null) {
+                LoadResult.Page<Int, Comic>(emptyList(), null, null)
+            } else {
+                // 搜索短页即结束，即使上游 total 偏大。周推荐和评论优先信任 total。
+                pages.page(currentPage, response.items, response.total, stopOnShortPage = true)
             }
         }
+        when (result) {
+            is LoadResult.Page -> log(tag, "成功 page=$currentPage kept=${result.data.size} last=${result.nextKey == null}")
+            is LoadResult.Error -> logError(tag, "失败 page=$currentPage type=${result.throwable.javaClass.simpleName}")
+            is LoadResult.Invalid -> Unit
+        }
+        return result
     }
 
     override fun getRefreshKey(state: PagingState<Int, Comic>): Int? = null

@@ -3,7 +3,7 @@ package com.par9uet.jm.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
+import com.par9uet.jm.ui.pagingSource.remotePagingConfig
 import androidx.paging.cachedIn
 import com.par9uet.jm.data.models.WeekData
 import com.par9uet.jm.repository.ComicRepository
@@ -83,11 +83,7 @@ class WeekViewModel(
     }
         .flatMapLatest { (filter, blockedTagList) ->
         Pager(
-            config = PagingConfig(
-                pageSize = 20,
-                prefetchDistance = 6,
-                initialLoadSize = 20
-            ),
+            config = remotePagingConfig,
             pagingSourceFactory = {
                 WeekComicPagingSource(
                     comicRepository,

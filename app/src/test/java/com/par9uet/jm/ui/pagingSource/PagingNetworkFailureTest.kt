@@ -14,7 +14,7 @@ import com.par9uet.jm.data.models.ComicSearchPage
 import com.par9uet.jm.data.models.Comment
 import com.par9uet.jm.data.models.CommentPage
 import com.par9uet.jm.repository.ComicRepository
-import com.par9uet.jm.session.UserRepository
+import com.par9uet.jm.data.models.ComicPage
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.net.SocketTimeoutException
@@ -37,7 +37,7 @@ import org.junit.runners.Parameterized
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(Parameterized::class)
 class PagingNetworkFailureTest(private val endpoint: Endpoint) {
-    enum class Endpoint { SEARCH, HISTORY_COMMENTS }
+    enum class Endpoint { SEARCH, COMMENTS, WEEK }
 
     companion object {
         @JvmStatic
@@ -166,12 +166,13 @@ class PagingNetworkFailureTest(private val endpoint: Endpoint) {
                 },
                 SearchComicFilter(searchContent = "漫画"),
             )
-            Endpoint.HISTORY_COMMENTS -> HistoryCommentPagingSource(
-                object : UserRepository by unusedRepository<UserRepository>() {
-                    override suspend fun getHistoryCommentList(page: Int, userId: Int) =
-                        respond(page, CommentPage(comments, 20))
+            Endpoint.COMMENTS -> CommentPagingSource { page -> respond(page, CommentPage(comments, 20)) }
+            Endpoint.WEEK -> WeekComicPagingSource(
+                object : ComicRepository by unusedRepository<ComicRepository>() {
+                    override suspend fun getWeekRecommendComicList(page: Int, categoryId: String, typeId: String) =
+                        respond(page, ComicPage(comics, 20))
                 },
-                userId = 1,
+                WeekFilter("1", "2"),
             )
         } as PagingSource<Int, Any>
     }

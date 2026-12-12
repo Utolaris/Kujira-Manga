@@ -3,7 +3,7 @@ package com.par9uet.jm.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.Pager
-import androidx.paging.PagingConfig
+import com.par9uet.jm.ui.pagingSource.remotePagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.par9uet.jm.contentfilter.filterBlockedComments
@@ -22,7 +22,7 @@ import com.par9uet.jm.repository.ComicRepository
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.model.CommonUIState
-import com.par9uet.jm.ui.pagingSource.ComicCommentPagingSource
+import com.par9uet.jm.ui.pagingSource.CommentPagingSource
 import com.par9uet.jm.core.AppHaptics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -389,8 +389,8 @@ class ComicDetailViewModel(
     fun commentPager(comicId: Int): Flow<PagingData<Comment>> =
         commentPagerCache.getOrPut(comicId) {
             Pager(
-                config = PagingConfig(pageSize = 20, prefetchDistance = 6, initialLoadSize = 20),
-                pagingSourceFactory = { ComicCommentPagingSource(comicRepository, comicId) },
+                config = remotePagingConfig,
+                pagingSourceFactory = { CommentPagingSource { page -> comicRepository.getCommentList(page, comicId) } },
             ).flow.cachedIn(viewModelScope).combine(contentPreferences.blockedCommentKeywords) { pages, keywords ->
                 pages.filterBlockedComments(keywords)
             }

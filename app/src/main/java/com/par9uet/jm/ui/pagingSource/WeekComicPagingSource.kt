@@ -4,7 +4,6 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.repository.ComicRepository
-import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.contentfilter.filterBlockedTags
 
 data class WeekFilter(
@@ -17,7 +16,7 @@ class WeekComicPagingSource(
     private val filter: WeekFilter,
     private val blockedTagList: List<String> = listOf(),
 ) : PagingSource<Int, Comic>() {
-    private val deduplicator = PageItemDeduplicator<Comic> { it.id }
+    private val pages = RemotePages<Comic> { it.id }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Comic> {
         val currentPage = params.key ?: 1
@@ -28,26 +27,10 @@ class WeekComicPagingSource(
                 nextKey = null
             )
         }
-        return when (val data = comicRepository.getWeekRecommendComicList(
-            currentPage,
-            filter.categoryId,
-            filter.typeId
-        )) {
-            is NetWorkResult.Error -> {
-                LoadResult.Error(Exception(data.message))
-            }
-
-            is NetWorkResult.Success -> {
-                val list = deduplicator.filter(currentPage, data.data.items)
-                    .filterBlockedTags(blockedTagList)
-                val total = data.data.total
-                val isLastPage = isLastRemotePage(currentPage, data.data.items.size, total)
-                LoadResult.Page(
-                    data = list,
-                    prevKey = if (currentPage == 1) null else currentPage - 1,
-                    nextKey = if (isLastPage) null else currentPage + 1
-                )
-            }
+        return loadRemotePage({
+            comicRepository.getWeekRecommendComicList(currentPage, filter.categoryId, filter.typeId)
+        }) { result ->
+            pages.page(currentPage, result.items, result.total) { it.filterBlockedTags(blockedTagList) }
         }
     }
 
