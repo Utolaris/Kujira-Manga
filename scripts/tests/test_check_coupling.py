@@ -82,6 +82,30 @@ class CheckCouplingTest(unittest.TestCase):
             imports, _, files, _ = check_coupling.scan(root)
             self.assertEqual([["(root)", "ui"]], check_coupling.find_cycles(imports, set(files)))
 
+    def test_root_functions_and_star_imports_cannot_hide_back_edges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ui").mkdir()
+            (root / "App.kt").write_text("import com.par9uet.jm.ui.Screen\n", encoding="utf-8")
+            for name in ("*", "openApp", "MainActivity.start"):
+                with self.subTest(name=name):
+                    (root / "ui/Screen.kt").write_text(f"import com.par9uet.jm.{name}\n", encoding="utf-8")
+                    imports, _, files, _ = check_coupling.scan(root)
+                    self.assertEqual([["(root)", "ui"]], check_coupling.find_cycles(imports, set(files)))
+
+    def test_new_boundaries_reject_concrete_dependencies_and_wildcards(self):
+        for path, reference in (
+            ("ui/screens/Home.kt", "com.par9uet.jm.session.*"),
+            ("ui/pagingSource/Search.kt", "com.par9uet.jm.ui.viewModel.SearchViewModel"),
+            ("ui/interaction/Back.kt", "com.par9uet.jm.ui.navigation.Route"),
+            ("ui/models/Origin.kt", "com.par9uet.jm.ui.interaction.Back"),
+            ("core/model/User.kt", "android.content.Context"),
+            ("retrofit/protocol/Signature.kt", "retrofit2.Retrofit"),
+        ):
+            with self.subTest(path=path):
+                rules = list(check_coupling.rules_for(path))
+                self.assertTrue(check_coupling.forbidden_reference(reference, rules))
+
     def test_deleted_rules_and_package_drift_are_visible(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

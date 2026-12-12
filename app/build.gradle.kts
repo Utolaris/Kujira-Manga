@@ -116,7 +116,6 @@ android {
         compose = true
         buildConfig = true
         aidl = false
-        renderScript = false
         shaders = false
     }
     lint {
@@ -125,8 +124,6 @@ android {
         // via ./gradlew lint / Android Studio instead of every release package.
         checkReleaseBuilds = false
         abortOnError = false
-        htmlReport = false
-        xmlReport = false
     }
     packaging {
         resources {
@@ -136,7 +133,7 @@ android {
 }
 
 // Keep the standalone scanner and Gradle tests on the same dependency rules.
-val checkArchitecture by tasks.registering(Exec::class) {
+val checkArchitecture = tasks.register<Exec>("checkArchitecture") {
     group = "verification"
     description = "Check package boundaries and dependency cycles in the main Kotlin sources."
     workingDir(rootDir)

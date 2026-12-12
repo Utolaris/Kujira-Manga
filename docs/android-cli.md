@@ -27,10 +27,10 @@ Gradle 构建**不**再向 JVM 传空的 `-Dhttps.proxyPort=`（只会打出
 # 无线调试：配对端口/配对码来自「使用配对码配对设备」弹窗；
 # 连接要用无线调试主页上的「IP 地址和端口」（通常不是配对端口）。
 # 已配对设备也可走 mDNS 自动发现（adb-reconnect）。
-./scripts/android adb-pair 192.168.5.103:38615 795546
-./scripts/android adb-connect 192.168.5.103:<连接端口>
+./scripts/android adb-pair <设备IP>:<配对端口> <配对码>
+./scripts/android adb-connect <设备IP>:<连接端口>
 ./scripts/android adb-reconnect
-./scripts/android adb-reconnect 192.168.5.103:<连接端口>
+./scripts/android adb-reconnect <设备IP>:<连接端口>
 # Clash TUN 与 adb：见下方「Clash TUN」小节。
 
 # 安装 / 启动
@@ -129,7 +129,7 @@ tun:
 |---|---|
 | `scripts/android` | **默认入口** |
 | `install-debug.sh` | 根目录快捷入口，转调 `install-debug`（多真机时一并安装） |
-| `run-unit-tests.sh` | 根目录快捷入口，锁定 JDK 21 后执行 `:app:testDebugUnitTest` |
+| `run-unit-tests.sh` | 根目录入口，校验 Temurin 21 后检查架构并执行 JVM 测试。未指定 `--tests` 时还编译 androidTest |
 | `scripts/run-instrumented-tests.sh` | `./scripts/android test` 转调它；细粒度参数直接用原脚本 |
 
 ## 相关文档

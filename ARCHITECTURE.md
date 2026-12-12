@@ -17,13 +17,13 @@
 | L2 Coordinator | 流程顺序、分支决策与跨边界协调 | `ui/viewModel`、`reader/coordinator`、`download/coordinator`、`cache/migration` 协调器、`favorites/sync`、`favorites/presentation`、`session`、`startup`、`notification/NotificationUnreadCoordinator` |
 | L3 Molecule | 组合多个原子能力完成完整业务动作 | `reader/molecule`、`download/molecule`、`cache/CacheCleanupOperations`、`cache/migration` 操作端口、`favorites/usecase`、`backup/BackupRestoreOperations`、`download/export/DownloadExportOperations`、`repository/impl`、`dinner/DinnerRepository`、`notification/NotificationRepository` |
 | L4 Atom | 单一底层契约与设施 | `database`、`storage`、`retrofit`、`data`、`network`、`image`、`coil`、`cache/CacheFiles`、`cache/CacheBudget`、`reader/atom`、`download/atom`、`download/export/PdfExport`、`favorites/data`、`update`、`contentfilter`、`launcher`、`utils` |
-| Shared Contract | 无行为的稳定 DTO，可被各层依赖 | `core/model`、`core/network` 契约、`data/models`、`dinner/model`、`notification/model`、`favorites/model`、`reader/ReaderImageModels`、`download/model` |
+| Shared Contract | 共享数据、端口和纯协议规则 | `core/model`、`core/network` 契约、`data/models`、`dinner/model`、`notification/model`、`favorites/model`、`reader/ReaderImageModels`、`download/model` |
 
-依赖方向严格为 `L1 -> L2 -> L3 -> L4`。L3 之间、L4 之间不得为方便横向调用；需要组合提升到 L3，需要决定顺序提升到 L2。`di` 是组合根，可引用所有层但不得承载业务判断；跨域适配器归 `di`，领域包只依赖端口。
+新增流程按 `L1 → L2 → L3 → L4` 分配职责，组合能力放在 L3，决定顺序放在 L2。表中是职责划分，现有跨层调用见下方例外，机器检查的范围以分层规则和包级依赖图为准。`di` 是组合根，可引用所有层但不得承载业务判断；跨域适配器归 `di`，领域包只依赖端口。
 
 ## 依赖图
 
-`python3 scripts/check-coupling.py --dot` 输出全量 Graphviz 图，箭头由使用方指向被引用模块，边上数字为引用次数。传入 `ui/screens` 等模块名可查看直接上下游。按一级包和 SINGLE 中的二级包统计。根包三个入口合为一个模块，排除生成的 R 和 BuildConfig。检查范围是主源码下的 Kotlin import、全限定引用和字符串插值内的表达式。Koin 运行时解析和反射依赖由集成测试覆盖相应路径。
+`python3 scripts/check-coupling.py --dot` 输出全量 Graphviz 图，箭头由使用方指向被引用模块，边上数字为引用次数。执行 `python3 scripts/check-coupling.py --dot ui/interaction | dot -Tsvg > /tmp/interaction.svg` 可查看交互模块的直接上下游。去掉 `--dot` 可直接查看文本清单。按一级包和 `SINGLE` 中的二级包统计。根包入口及其顶层函数合为一个模块，排除生成的 R 和 BuildConfig。检查范围是主源码下的 Kotlin import、全限定引用和字符串插值内的表达式。Koin 运行时解析和反射不在静态图中。会话、公开服务与偏好接口的装配另有 JVM 测试。
 
 ```mermaid
 flowchart TD
@@ -67,7 +67,10 @@ data/ repository/ retrofit/   历史命名保留
 
 ## 核心边界规则
 
-具体禁止项以 `scripts/check-coupling.py` 的 RULES 为准，核心原则如下：
+具体禁止项由 `scripts/check-coupling.py` 的 `RULES` 维护。检查同时覆盖显式导入、别名导入和可能引入受限符号的通配符。
+
+- **纯模型与协议**。核心模型不依赖 Android、数据库、DI 或 HTTP 框架。公开协议快照不依赖 Retrofit、OkHttp 和本地偏好。
+- **列表与交互**。远程分页只通过仓库读取数据，不接入 Compose、ViewModel 或服务实现。交互层可引用自身及 UI 模型，UI 模型不回引交互层。
 
 - **UI 依赖方向**：`models` 保存转场数据，`interaction` 处理手势与返回，`theme` 提供外观环境值。导航和主题可用交互，玻璃渲染可用导航、主题和交互。下拉搜索提示归组件，确认对话框由 screens 在 overlay 中组合。
 - **UI 隔离**：`ui` 整体禁 `database` / `retrofit.model` / `favorites.data`；`ui/screens` 禁 `cache` / `network` / `storage` / `download.export` 及 `getKoin` / `koinInject`（依赖只能来自 ViewModel 或 `App` 组合根）；`ui/components` 禁 `ui.viewModel` 及所有 L3/L4 领域包；`ui/components`、`ui/glass` 禁 `ui.screens`。

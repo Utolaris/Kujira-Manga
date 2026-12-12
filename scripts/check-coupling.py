@@ -10,7 +10,7 @@
   python3 scripts/check-coupling.py                 # 全量耦合表 + 模块环摘要
   python3 scripts/check-coupling.py ui/screens      # 只看指定模块的出边/入边明细
   python3 scripts/check-coupling.py --strict-cycles --boundaries  # 循环与分层检查
-  python3 scripts/check-coupling.py --dot           # Graphviz 依赖图
+  python3 scripts/check-coupling.py --dot [模块名]  # 全图或指定模块的直接上下游
 """
 import argparse
 from pathlib import Path
@@ -51,6 +51,8 @@ RULES = [
     ("data", "reader. repository. session.", ""),
     ("session", "ui. data. repository.", "data.models."),
     ("core", DOMAIN + " ui. network.", ""),
+    ("core/model", "android. androidx. org.koin. okhttp3. retrofit2. data. database.", ""),
+    ("retrofit/protocol", "retrofit. ui. storage. okhttp3. retrofit2.", "retrofit.protocol."),
     ("utils", DOMAIN + " ui. data.", ""),
     ("image contentfilter launcher database", DOMAIN + " ui.", ""),
     ("coil", "androidx.compose. org.koin. ui. storage.LocalSettingManager network.DohManager", ""),
@@ -78,10 +80,12 @@ RULES = [
     ("ui", "database. favorites.data. repository.impl. network.Embedded*", ""),
     ("ui/screens", "cache. network. storage. download.export. download.coordinator. reader.coordinator. "
      "session.UserManager org.koin.compose.getKoin org.koin.androidx.compose.getKoin "
-     "org.koin.compose.koinInject org.koin.androidx.compose.koinInject org.koin.compose.* org.koin.androidx.compose.*", ""),
+     "org.koin.compose.koinInject org.koin.androidx.compose.koinInject", ""),
     ("ui/components", DOMAIN + " database. network. ui.viewModel. ui.screens.", "dinner.model."),
     ("ui/glass", "ui.screens. ui.components.", ""),
-    ("ui/interaction", "ui.navigation. ui.glass. ui.components. ui.screens.", ""),
+    ("ui/models", DOMAIN + " network. ui.", "ui.models."),
+    ("ui/interaction", "ui.", "ui.interaction. ui.models."),
+    ("ui/pagingSource", "ui. storage. network. retrofit. androidx.compose. org.koin.", "ui.pagingSource."),
     ("ui/theme", "ui.glass. ui.components. ui.screens.", ""),
     ("ui/navigation", "ui.glass. ui.components. ui.screens.", ""),
     ("ui/viewModel favorites/presentation favorites/sync session", PRESENTATION, ""),
@@ -97,8 +101,8 @@ RULES = [
 
 APP = "com.par9uet.jm."
 REFERENCE = re.compile(
-    r"\b(?:com\.par9uet\.jm|com\.google\.gson|org\.koin|java|androidx|android|kotlinx|coil|okhttp3)"
-    r"(?:\.\w+)+(?:\.\*)?"
+    r"\b(?:com\.par9uet\.jm|com\.google\.gson|org\.koin|java|androidx|android|kotlinx|coil|okhttp3|retrofit2)"
+    r"(?:(?:\.\w+)+(?:\.\*)?|\.\*)"
 )
 PACKAGE = re.compile(r"^\s*package\s+([\w.]+)", re.MULTILINE)
 
@@ -120,8 +124,13 @@ def rules_for(path):
 
 def forbidden_reference(reference, rules):
     name = reference[len(APP):] if reference.startswith(APP) else reference
+    # A star import can bring a restricted symbol into scope, but must never inherit
+    # a single-symbol exception. Kotlin stars cover only their immediate package.
+    wildcard = name[:-2] if name.endswith(".*") else None
     return any(
-        any(matches(name, pattern) for pattern in forbidden)
+        any(matches(name, pattern) or
+            (not pattern.endswith(".") and pattern.rpartition(".")[0] == wildcard)
+            for pattern in forbidden)
         and not any(matches(name, pattern) for pattern in exceptions)
         for forbidden, exceptions in rules
     )
@@ -279,7 +288,7 @@ def scan(root=ROOT, violations=None):
                 parts = reference[len(APP):].split(".")
                 if parts[0] in {"R", "BuildConfig"}:  # Generated symbols are not entry points.
                     continue
-                dst = module_of([] if parts[0][0].isupper() else parts)
+                dst = module_of([] if len(parts) == 1 or parts[0][0].isupper() else parts)
                 if dst != src:
                     imports[src][dst] += 1
     dependents = defaultdict(set)
@@ -344,16 +353,21 @@ def main():
         violations.extend("模块循环依赖: " + ", ".join(group) for group in cycles)
     if violations:
         sys.exit("\n".join(violations))
+    target = args.target
+    if target and target not in files:
+        parser.error(f"未知模块: {target}")
     if args.dot:
         print("digraph dependencies {")
+        print("  rankdir=LR;")
         for src in sorted(files):
-            print(f'  "{src}";')
+            if not target or src == target:
+                print(f'  "{src}";')
             for dst in sorted(imports.get(src, ())):
-                print(f'  "{src}" -> "{dst}" [label="{imports[src][dst]}"];')
+                if not target or target in (src, dst):
+                    print(f'  "{src}" -> "{dst}" [label="{imports[src][dst]}"];')
         print("}")
         return
 
-    target = args.target
     if target:
         print(f"[{target}]  files={files.get(target, 0)} lines={lines.get(target, 0)}"
               f" Ce={len(imports.get(target, {}))}")
