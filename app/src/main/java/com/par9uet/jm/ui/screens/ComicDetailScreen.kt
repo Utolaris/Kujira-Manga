@@ -49,7 +49,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -197,18 +196,12 @@ fun ComicDetailScreen(
     val commentLazyPagingItems = remember(id, comicDetailViewModel, commentsEntryReady) {
         if (commentsEntryReady) comicDetailViewModel.commentPager(id) else emptyFlow<PagingData<Comment>>()
     }.collectAsLazyPagingItems()
-    // 返回详情页时后台刷新评论：缓存列表先原样显示（VM 侧 per-id cachedIn），
-    // 等列表就绪再 refresh，新评论经 paging diff 从顶部插入、旧评论下移。
-    // rememberSaveable 跨导航存活，用于区分「首次进入」（等初始加载即可）和「返回」。
-    var commentsLoadedOnce by rememberSaveable(id) { mutableStateOf(false) }
+    // 短时间返回直接复用评论；发表评论成功仍立即刷新。
     LaunchedEffect(id, commentsEntryReady) {
-        if (!commentsEntryReady) return@LaunchedEffect
+        if (!commentsEntryReady || !comicDetailViewModel.shouldRefreshComments(id)) return@LaunchedEffect
         snapshotFlow { commentLazyPagingItems.loadState.refresh to commentLazyPagingItems.itemCount }
             .first { (refresh, count) -> refresh is LoadState.NotLoading && count > 0 }
-        if (commentsLoadedOnce) {
-            commentLazyPagingItems.refresh()
-        }
-        commentsLoadedOnce = true
+        if (comicDetailViewModel.shouldRefreshComments(id)) commentLazyPagingItems.refresh()
     }
     val commentInputFocusRequester = remember { FocusRequester() }
     var showDownloadChapterDialog by remember { mutableStateOf(false) }

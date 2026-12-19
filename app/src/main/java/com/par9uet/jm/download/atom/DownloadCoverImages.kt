@@ -4,6 +4,7 @@ import android.content.Context
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.ImageResult
+import com.par9uet.jm.network.TrafficPriority
 
 fun interface DownloadCoverImages {
     suspend fun load(url: String, cacheKey: String): ImageResult
@@ -16,6 +17,7 @@ class CoilDownloadCoverImages(
     override suspend fun load(url: String, cacheKey: String): ImageResult {
         val request = ImageRequest.Builder(context)
             .data(url)
+            .tag(TrafficPriority::class.java, TrafficPriority.BACKGROUND)
             .memoryCacheKey(cacheKey)
             .diskCacheKey(cacheKey)
             .allowHardware(false)

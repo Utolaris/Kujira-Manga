@@ -1,5 +1,6 @@
 package com.par9uet.jm.repository.impl
 
+import com.par9uet.jm.core.concurrent.SharedReads
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.map
 import com.par9uet.jm.data.comic.ComicEmbeddedDataSource
@@ -32,9 +33,23 @@ import com.par9uet.jm.repository.ComicRepository
 class ComicRepositoryImpl(
     private val networkHomeDataSource: NetworkHomeDataSource,
     private val embeddedDataSource: ComicEmbeddedDataSource,
+    private val readScope: () -> Pair<Long, String?> = { 0L to null },
+    private val chapterScope: () -> Pair<Long, String?> = readScope,
 ) : ComicRepository {
+    private data class Key(val scope: Pair<Long, String?>, val parameters: List<Any>)
+    private fun key(vararg parameters: Any) = Key(readScope(), parameters.toList())
+    private val details = SharedReads<Key, NetWorkResult<Comic>>(ttlMillis = 30_000) { it is NetWorkResult.Success }
+    private val chapters = SharedReads<Key, NetWorkResult<ComicPageList>>()
+    private val searches = SharedReads<Key, NetWorkResult<ComicSearchPage>>()
+    private val weekly = SharedReads<Key, NetWorkResult<ComicPage>>()
+    private val comments = SharedReads<Key, NetWorkResult<CommentPage>>()
+    private val categories = SharedReads<Key, NetWorkResult<List<Comic>>>()
+    private val recommendations = SharedReads<Key, NetWorkResult<List<HomeComicSwiperItem>>>()
+
     override suspend fun getComicDetail(id: Int): NetWorkResult<Comic> =
-        embeddedDataSource.getComicDetail(id).map { it.toComic() }
+        details.read(key(id)) {
+            embeddedDataSource.getComicDetail(id).map { it.toComic() }
+        }
 
     override suspend fun collectComic(id: Int): NetWorkResult<Unit> =
         embeddedDataSource.collectComic(id).map { }
@@ -45,16 +60,22 @@ class ComicRepositoryImpl(
     override suspend fun getEmbeddedHomeCategory(
         categoryId: String,
     ): NetWorkResult<List<Comic>> =
-        embeddedDataSource.getHomeCategory(categoryId).map { items -> items.map { it.toComic() } }
+        categories.read(key(categoryId)) {
+            embeddedDataSource.getHomeCategory(categoryId).map { items -> items.map { it.toComic() } }
+        }
 
     override suspend fun getNetworkHomePage(): NetWorkResult<List<HomeComicSwiperItem>> =
-        networkHomeDataSource.getHomePage().map { items ->
-            // Library and novels are separate products, not comic albums. Drop before mapping.
-            items.filterNot { it.id == "1001" || it.id == "1002" }.map { it.toHomeComicSwiperItem() }
+        recommendations.read(key()) {
+            networkHomeDataSource.getHomePage().map { items ->
+                // Library and novels are separate products, not comic albums. Drop before mapping.
+                items.filterNot { it.id == "1001" || it.id == "1002" }.map { it.toHomeComicSwiperItem() }
+            }
         }
 
     override suspend fun getComicPicList(id: Int): NetWorkResult<ComicPageList> =
-        embeddedDataSource.getComicPicList(id).map { it.toComicPageList() }
+        chapters.read(Key(chapterScope(), listOf(id))) {
+            embeddedDataSource.getComicPicList(id).map { it.toComicPageList() }
+        }
 
     override suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray? =
         embeddedDataSource.downloadImageBytes(comicId, imageIndex)
@@ -66,8 +87,10 @@ class ComicRepositoryImpl(
         year: String,
         month: String,
     ): NetWorkResult<ComicSearchPage> =
-        embeddedDataSource.getComicList(page, order, searchContent, year, month)
-            .map { it.toComicSearchPage() }
+        searches.read(key(page, order, searchContent, year, month)) {
+            embeddedDataSource.getComicList(page, order, searchContent, year, month)
+                .map { it.toComicSearchPage() }
+        }
 
     override suspend fun getWeekData(): NetWorkResult<WeekData> =
         embeddedDataSource.getWeekData().map { it.toWeekData() }
@@ -77,14 +100,18 @@ class ComicRepositoryImpl(
         categoryId: String,
         typeId: String,
     ): NetWorkResult<ComicPage> =
-        embeddedDataSource.getWeekRecommendComicList(page, categoryId, typeId)
-            .map { it.toComicPage() }
+        weekly.read(key(page, categoryId, typeId)) {
+            embeddedDataSource.getWeekRecommendComicList(page, categoryId, typeId)
+                .map { it.toComicPage() }
+        }
 
     override suspend fun getCommentList(
         page: Int,
         comicId: Int,
     ): NetWorkResult<CommentPage> =
-        embeddedDataSource.getCommentList(page, comicId).map { it.toCommentPage() }
+        comments.read(key(page, comicId)) {
+            embeddedDataSource.getCommentList(page, comicId).map { it.toCommentPage() }
+        }
 
     override suspend fun comment(
         content: String,

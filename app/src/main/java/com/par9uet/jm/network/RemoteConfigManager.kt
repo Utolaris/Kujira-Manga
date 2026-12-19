@@ -47,17 +47,25 @@ fun interface RemoteSettingFetch {
 class RemoteConfigManager(
     private val remoteSettingFetch: RemoteSettingFetch,
     private val store: RemoteConfigStore,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : RemoteConfigPreferences {
     companion object {
+        private const val LAST_REFRESH = "remoteSettingUpdatedAt"
+        private const val CONFIG_TTL = 6L * 60 * 60 * 1000
         private const val STORAGE_KEY = "remoteSetting"
     }
 
     private val refreshMutex = Mutex()
-    private val _remoteImageHost = MutableStateFlow(loadCachedConfig().imgHost)
+    private val initial = loadCachedConfig()
+    private var refreshedAt = initial?.let {
+        runCatching { store.get<Long>(LAST_REFRESH, Long::class.javaObjectType) }.getOrNull()
+    }
+    private val _remoteImageHost = MutableStateFlow(initial?.imgHost ?: RemoteSetting().imgHost)
     override val remoteImageHost = _remoteImageHost.asStateFlow()
 
     /** Refreshes the remote value without ever being part of the first-screen dependency graph. */
     suspend fun refresh() = refreshMutex.withLock {
+        refreshedAt?.let { if (now() - it in 0 until CONFIG_TTL) return@withLock }
         when (val data = remoteSettingFetch.fetch()) {
             is NetWorkResult.Error -> {
                 log("获取远程应用设置失败，继续使用本地缓存：${data.message}")
@@ -68,18 +76,19 @@ class RemoteConfigManager(
                 if (setting.imgHost.isNotBlank()) {
                     _remoteImageHost.value = setting.imgHost
                     store.set(STORAGE_KEY, setting)
+                    refreshedAt = now().also { store.set(LAST_REFRESH, it) }
                 }
                 log("获取远程应用设置成功")
             }
         }
     }
 
-    private fun loadCachedConfig(): RemoteSetting {
+    private fun loadCachedConfig(): RemoteSetting? {
         return runCatching {
             store.get<RemoteSetting>(
                 STORAGE_KEY,
                 object : TypeToken<RemoteSetting>() {}.type,
             )
-        }.getOrNull()?.takeIf { it.imgHost.isNotBlank() } ?: RemoteSetting()
+        }.getOrNull()?.takeIf { it.imgHost.isNotBlank() }
     }
 }

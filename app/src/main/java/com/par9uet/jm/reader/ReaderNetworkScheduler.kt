@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 internal class ReaderNetworkPermit(
+    val foreground: Boolean = true,
     private val releaseAction: () -> Unit,
 ) : AutoCloseable {
     private val released = AtomicBoolean(false)
@@ -86,7 +87,7 @@ internal class ReaderNetworkScheduler(
                 val releaseBackground = backgroundHeld
                 backgroundHeld = false
                 totalHeld = false
-                return ReaderNetworkPermit {
+                return ReaderNetworkPermit(foreground = false) {
                     totalLimiter.release()
                     if (releaseBackground) background?.release()
                 }

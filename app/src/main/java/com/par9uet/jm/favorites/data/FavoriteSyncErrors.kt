@@ -5,6 +5,7 @@ import com.par9uet.jm.core.network.NetworkErrorKind
 import com.par9uet.jm.core.network.AuthenticatedSessionRequiredException
 import com.par9uet.jm.core.network.isFormBodyNullParameter
 import com.par9uet.jm.core.SessionRecoveryException
+import com.par9uet.jm.core.network.TrafficPaused
 import io.github.jukomu.jmcomic.api.exception.NetworkException
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException
 import io.github.jukomu.jmcomic.api.exception.ResponseException
@@ -21,12 +22,20 @@ internal fun Throwable.causeChainText(maxDepth: Int = 8): String {
         }
 }
 
+internal fun Throwable.isFavoriteRateLimit(): Boolean =
+    generateSequence(this) { it.cause }.take(16).any {
+        it is TrafficPaused || (it is ResponseException && (it.errorCode == 403 || it.errorCode == 429))
+    }
+
 /** Classify before the sync boundary loses the SDK exception and its nested cause. */
 internal fun Throwable.toFavoriteSyncError(): NetWorkResult.Error {
     val causes = generateSequence(this) { it.cause }.take(16).toList()
     causes.filterIsInstance<CancellationException>().firstOrNull()?.let { throw it }
     // Preserve cooldown errors before a nested original 401 can reclassify them as logout.
     causes.filterIsInstance<SessionRecoveryException>().firstOrNull()?.let { return it.error }
+    causes.filterIsInstance<TrafficPaused>().firstOrNull()?.let {
+        return NetWorkResult.Error(it.message.orEmpty(), kind = NetworkErrorKind.Network, cause = it)
+    }
     val response = causes.filterIsInstance<ResponseException>().firstOrNull()
     val authException = causes.filterIsInstance<AuthenticatedSessionRequiredException>().firstOrNull()
     val formBodyNull = isFormBodyNullParameter()

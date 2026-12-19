@@ -98,6 +98,12 @@ class EmbeddedClientManager(
     @Volatile
     private var activeApiHost: String? = null
     private val sharedSessionGeneration = AtomicLong(0L)
+    private val readRevision = AtomicLong()
+    // Chapter URLs depend on the authenticated session, not on comments or favorites.
+    private val chapterRevision = AtomicLong()
+    internal fun chapterScope() = chapterRevision.get() to currentLanguage()
+    internal fun readScope() = readRevision.get() to currentLanguage()
+
     private val contentRoutingState = SessionBoundContentRoutingState { sharedSessionGeneration.get() }
 
     /** `/login` 尝试的滑动窗口时间戳，仅供 [recordLoginAttempt] 的密度观测，不参与业务判断。 */
@@ -362,6 +368,8 @@ class EmbeddedClientManager(
                     shared.client.setCookies(previous)
                     throw error
                 }
+                chapterRevision.incrementAndGet()
+                readRevision.incrementAndGet()
                 // 不写 cacheUsername：见方法注释（FormBody null / SDK 自动重登）。
                 log("Login", "activateCandidateSession: shared client cookies applied ok")
                 true
@@ -379,6 +387,8 @@ class EmbeddedClientManager(
     fun clearSession() {
         val staleClient = synchronized(this) {
             sharedSessionGeneration.incrementAndGet()
+            chapterRevision.incrementAndGet()
+            readRevision.incrementAndGet()
             activeApiHost = null
             contentRoutingState.clear()
             sharedClient?.also { sharedClient = null }
@@ -396,6 +406,7 @@ class EmbeddedClientManager(
      */
     private val domainProbeClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
+            .addInterceptor(apiTraffic)
             .connectTimeout(DOMAIN_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(DOMAIN_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(DOMAIN_PROBE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -406,11 +417,13 @@ class EmbeddedClientManager(
     /** 跨节点读取漫画内容用的无 cookie 客户端，派生自共享 DoH 基座。 */
     private val contentFallbackClient: OkHttpClient by lazy {
         baseHttpClient.newBuilder()
+            .addInterceptor(apiTraffic)
             // 禁用 HTTP/2 跨域名连接合并（Connection Coalescing），避免同 Cloudflare IP 多域名触发 421 Misdirected Request。
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(CONTENT_FALLBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 
@@ -439,7 +452,7 @@ class EmbeddedClientManager(
             .executor(clientExecutor)
             .timeout(Duration.ofSeconds(15))
             // 禁用 SDK 不区分 HTTP 方法的通用重试（避免重放收藏切换、评论、签到等非幂等 POST 写操作）；
-            // 仅由下方 IdempotentReadRetryInterceptor 对幂等读请求（GET/HEAD）执行最多 3 次重试。
+            // 仅由下方 IdempotentReadRetryInterceptor 对幂等读请求（GET/HEAD）执行最多 1 次重试。
             .retryTimes(0)
             .apply { if (loginHost != null) apiDomains(listOf(loginHost)) }
             .imageTimeout(Duration.ofSeconds(60))
@@ -463,10 +476,10 @@ class EmbeddedClientManager(
         // library's own domain manager, session generation, cookies and AVS handling intact.
         // 禁用 HTTP/2 跨域名连接合并：JM 多个官方 API 域名共用 Cloudflare IP 与多域证书，
         // OkHttp HTTP/2 连接复用会导致 TLS SNI 与 Host 不一致，被 Cloudflare 直接拒为 421 Misdirected Request。
-        val apiHostPacer = domainPinning?.let { EmbeddedApiHostPacer() }
         val clientWithCookieInjection = context.client.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .dns(dohManager)
+            .retryOnConnectionFailure(false)
             .addInterceptor(EmbeddedRequestControlScope)
             .apply {
                 if (domainPinning != null) {
@@ -481,6 +494,7 @@ class EmbeddedClientManager(
                     ))
                 }
             }
+            .addInterceptor(apiTraffic)
             .addInterceptor { chain ->
                 val trustedDomains = contentApiDomains(
                     pinned = domainPinning?.trustedDomains(),
@@ -495,23 +509,19 @@ class EmbeddedClientManager(
                     .withEmbeddedUserAgent(userAgentProvider.userAgent())
                     .withOfficialApiRequest(trustedDomains)
                 val host = request.url.host
-                fun executeAttempt(): Response {
-                    val response = try {
-                        chain.proceed(request)
-                    } catch (error: IOException) {
-                        if (!chain.call().isCanceled() && !EmbeddedRequestControlScope.isStopped()) {
-                            domainPinning?.onTransportFailure(host)
-                        }
-                        throw error
+                val response = try {
+                    chain.proceed(request)
+                } catch (error: IOException) {
+                    if (!chain.call().isCanceled() && !EmbeddedRequestControlScope.isStopped()) {
+                        domainPinning?.onTransportFailure(host)
                     }
+                    throw error
+                }
+                if (request.method !in listOf("GET", "HEAD")) readRevision.incrementAndGet()
+                if (response.code != 500) {
                     domainPinning?.onAttempt(host, EmbeddedDomainPinning.outcomeForStatus(response.code))
-                    return response
                 }
-                if (apiHostPacer != null && request.url.isHttps && host in trustedDomains) {
-                    apiHostPacer.withHostPermit(host, chain.call(), ::executeAttempt)
-                } else {
-                    executeAttempt()
-                }
+                response
             }
             .addInterceptor { chain ->
                 val response = chain.proceed(chain.request())

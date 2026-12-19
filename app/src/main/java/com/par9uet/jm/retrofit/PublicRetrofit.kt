@@ -1,5 +1,6 @@
 package com.par9uet.jm.retrofit
 
+import com.par9uet.jm.network.apiTraffic
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.network.applyAppHttpDefaults
 import com.par9uet.jm.network.applyHttpLogging
@@ -35,6 +36,8 @@ internal fun createPublicRetrofit(
         )
         .addInterceptor(ToastInterceptor(toastManager))
         .addInterceptor(baseUrlInterceptor)
+        .retryOnConnectionFailure(false)
+        .addInterceptor(apiTraffic)
         .addInterceptor(TokenInterceptor())
         .applyHttpLogging()
         .cookieJar(CookieJar.NO_COOKIES)

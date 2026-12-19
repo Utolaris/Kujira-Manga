@@ -1,5 +1,6 @@
 package com.par9uet.jm.reader.coordinator
 
+import com.par9uet.jm.network.imageTraffic
 import android.app.ActivityManager
 import android.content.Context
 import androidx.core.net.toUri
@@ -97,6 +98,8 @@ class ReaderImagePipeline internal constructor(
     private val httpClient = OkHttpClient.Builder()
         .dns(dohManager)
         .connectionPool(connectionPool)
+        .addInterceptor(imageTraffic.cacheDuringPause)
+        .addNetworkInterceptor(imageTraffic)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)

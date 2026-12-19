@@ -39,7 +39,7 @@ class EmbeddedReadPolicyTest {
             .addInterceptor(IdempotentReadRetryInterceptor(backoffScheduleMs = longArrayOf()))
             .addInterceptor { chain ->
                 val n = getAttempts.incrementAndGet()
-                if (n < 3) throw IOException("transient read error")
+                if (n < 2) throw IOException("transient read error")
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -53,7 +53,7 @@ class EmbeddedReadPolicyTest {
         getClient.newCall(getReq).execute().use { response ->
             assertEquals(200, response.code)
         }
-        assertEquals(3, getAttempts.get())
+        assertEquals(2, getAttempts.get())
     }
 
     @Test
@@ -104,19 +104,9 @@ class EmbeddedReadPolicyTest {
             return seen
         }
         assertEquals(1, attempts(401).size)
-        assertEquals("active.test", attempts(403)[1].url.host)
-        assertEquals("active.test", attempts(500, "/login")[1].url.host)
-        assertEquals("backup.test", attempts(500)[1].url.host)
+        for (status in listOf(403, 429, 500)) assertEquals(1, attempts(status).size)
+        assertEquals("active.test", attempts(502, "/login")[1].url.host)
+        assertEquals("backup.test", attempts(502)[1].url.host)
         assertEquals("close", attempts(421)[1].header("Connection"))
-    }
-
-    @Test
-    fun `host pacing is case insensitive and independent for distinct hosts`() {
-        var clockMs = 1L
-        val pacer = EmbeddedApiHostPacer(nowNanos = { clockMs * 1_000_000 }, sleepFn = { clockMs += it })
-        val call = OkHttpClient().newCall(Request.Builder().url("https://active.test").build())
-        pacer.withHostPermit("active.test", call) { clockMs += 25 }
-        pacer.withHostPermit("backup.test", call) { assertEquals(26L, clockMs) }
-        pacer.withHostPermit("ACTIVE.test", call) { assertEquals(206L, clockMs) }
     }
 }

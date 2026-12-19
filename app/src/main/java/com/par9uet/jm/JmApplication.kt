@@ -35,6 +35,7 @@ class JmApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         AppHaptics.install(this)
+        com.par9uet.jm.network.installTrafficCooldowns(this)
 
         startKoin {
             androidContext(this@JmApplication)

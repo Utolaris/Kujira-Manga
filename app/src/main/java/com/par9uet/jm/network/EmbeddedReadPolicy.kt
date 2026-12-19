@@ -1,5 +1,7 @@
 package com.par9uet.jm.network
 
+import com.par9uet.jm.core.network.TrafficPaused
+import com.par9uet.jm.core.concurrent.sharedReadJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -26,55 +28,6 @@ private inline fun <T> interruptible(block: () -> T): T = try {
     throw IOException("Interrupted", interrupted)
 }
 
-/**
- * 单域名 API 请求节流闸门：Lab 实测后端对同一域名并发 >= 2 或 0ms 紧贴连发会直接返回空体 HTTP 500，
- * 而单域名串行并保持 >= 150ms 间隔时成功率接近 100%。
- * 按 host 隔离锁，不同 API 域名之间互不阻塞，且等待期间持续响应取消与截止时间。
- */
-internal class EmbeddedApiHostPacer(
-    private val minGapMs: Long = DEFAULT_MIN_GAP_MS,
-    private val nowNanos: () -> Long = System::nanoTime,
-    private val sleepFn: (Long) -> Unit = Thread::sleep,
-) {
-    private class HostGate {
-        val lock = java.util.concurrent.locks.ReentrantLock(true)
-        var lastFinishedNanos: Long = 0L
-    }
-
-    private val gates = java.util.concurrent.ConcurrentHashMap<String, HostGate>()
-
-    fun <T> withHostPermit(host: String, call: okhttp3.Call, block: () -> T): T {
-        val gate = gates.computeIfAbsent(host.lowercase()) { HostGate() }
-        while (true) {
-            call.checkActive()
-            val acquired = interruptible { gate.lock.tryLock(POLL_MS, TimeUnit.MILLISECONDS) }
-            if (acquired) break
-        }
-        try {
-            if (minGapMs > 0L && gate.lastFinishedNanos > 0L) {
-                val elapsedMs = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
-                var remainingMs = minGapMs - elapsedMs
-                while (remainingMs > 0L) {
-                    call.checkActive()
-                    val slice = minOf(remainingMs, POLL_MS)
-                    interruptible { sleepFn(slice) }
-                    val updatedElapsed = TimeUnit.NANOSECONDS.toMillis((nowNanos() - gate.lastFinishedNanos).coerceAtLeast(0L))
-                    remainingMs = minGapMs - updatedElapsed
-                }
-            }
-            call.checkActive()
-            return block()
-        } finally {
-            gate.lastFinishedNanos = nowNanos()
-            gate.lock.unlock()
-        }
-    }
-
-    companion object {
-        private const val DEFAULT_MIN_GAP_MS = 180L
-    }
-}
-
 private val SESSION_READ_PATHS = setOf("/favorite", "/favorite_folder", "/watch_list")
 
 /** 收藏和历史读请求只能切到能携带当前会话的线路，静态内容兜底池不参与。 */
@@ -86,12 +39,12 @@ internal fun readRetryDomains(url: HttpUrl, pinned: Set<String>, active: Collect
  * 仅对幂等读请求（GET / HEAD）执行重试，绝不重放 POST / PUT / DELETE / PATCH 等写操作
  * （如收藏切换、发表评论、签到），避免响应丢失时把服务端状态来回翻转。
  *
- * 针对后端单域名突发限流返回空体 HTTP 500 的特征：
- * 1. 重试之间执行指数退避 + 随机抖动（默认 300ms -> 700ms -> 1400ms），避免 0ms 连发二次撞墙；
- * 2. 对无会话亲和性要求的公开读接口（如 /album、/forum），遇到 5xx / 网络失败时切到备用健康域名重试。
+ * HTTP 500 由全局队列降速，不重放。可重试的读取失败按以下规则处理：
+ * 1. 重试之间执行退避 + 随机抖动（默认 300ms，仅一次），避免 0ms 连发二次撞墙；
+ * 2. 对无会话亲和性要求的公开读接口（如 /album、/forum），遇到 502–504 / 网络失败时切到备用健康域名重试。
  */
 internal class IdempotentReadRetryInterceptor(
-    private val maxRetries: Int = 3,
+    private val maxRetries: Int = 1,
     private val backoffScheduleMs: LongArray = DEFAULT_BACKOFF_MS,
     private val jitterMaxMs: Long = DEFAULT_JITTER_MAX_MS,
     private val alternateHostsProvider: (failedUrl: HttpUrl) -> List<String> = { emptyList() },
@@ -102,7 +55,9 @@ internal class IdempotentReadRetryInterceptor(
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        if (!isIdempotentReadMethod(originalRequest.method) || maxRetries <= 0) {
+        if (!isIdempotentReadMethod(originalRequest.method) || maxRetries <= 0 ||
+            EmbeddedRequestControlScope.isControlled()
+        ) {
             return chain.proceed(originalRequest)
         }
         var currentRequest = originalRequest
@@ -129,7 +84,7 @@ internal class IdempotentReadRetryInterceptor(
                 response.close()
             } catch (error: IOException) {
                 if (
-                    chain.call().isCanceled() ||
+                    error is TrafficPaused || chain.call().isCanceled() ||
                     attempt == maxRetries ||
                     EmbeddedRequestControlScope.isStopped()
                 ) {
@@ -186,7 +141,7 @@ internal class IdempotentReadRetryInterceptor(
     }
 
     companion object {
-        private val DEFAULT_BACKOFF_MS = longArrayOf(300L, 700L, 1400L)
+        private val DEFAULT_BACKOFF_MS = longArrayOf(300L)
         private const val DEFAULT_JITTER_MAX_MS = 120L
         private const val SWITCH_HOST_MAX_BACKOFF_MS = 200L
 
@@ -223,11 +178,11 @@ internal class IdempotentReadRetryInterceptor(
         private const val HTTP_MISDIRECTED_REQUEST = 421
 
         private fun shouldRetryStatus(code: Int): Boolean =
-            code == 403 || code == HTTP_MISDIRECTED_REQUEST || code in 500..599
+            code == HTTP_MISDIRECTED_REQUEST || code in 502..504
     }
 }
 
-/** 同步 SDK 读请求的可取消与截止时间上下文：用于对冲/超时取消时立即中断底层 OkHttp Call 并停止重试。 */
+/** 同步 SDK 读请求的可取消与截止时间上下文：用于切换线路/超时取消时立即中断底层 OkHttp Call 并停止重试。 */
 private class EmbeddedRequestCancelHandle {
     private val activeCall = AtomicReference<okhttp3.Call?>(null)
     private val cancelled = AtomicBoolean(false)
@@ -262,12 +217,15 @@ internal object EmbeddedRequestControlScope : Interceptor {
         return chain.proceed(chain.request())
     }
 
+    fun isControlled(): Boolean = current.get() != null
+
     fun isStopped(): Boolean {
+        if (sharedReadJob.get()?.isActive == false) return true
         val control = current.get() ?: return false
         return control.cancelHandle.isCancelled() || System.nanoTime() - control.deadlineNanos >= 0
     }
 
-    /** Cancel the active call without making the race wait for blocking SDK or DNS code. */
+    /** Cancel the active call without making the caller wait for blocking SDK or DNS code. */
     suspend fun <T> execute(budgetMs: Long, block: () -> T): T? = withTimeoutOrNull(budgetMs) {
         val control = Control(
             cancelHandle = EmbeddedRequestCancelHandle(),

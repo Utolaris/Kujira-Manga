@@ -156,7 +156,7 @@ class ComicDetailViewModel(
                     if (state.data == null || state.data.id == id) {
                         fullDetailComicId = id
                         _comicDetailState.value = state.copy(
-                            data = data.data,
+                            data = data.data.copy(isCollect = localFavoriteFlag ?: state.data?.isCollect ?: false),
                             isError = false,
                             errorMsg = "",
                         )
@@ -223,18 +223,20 @@ class ComicDetailViewModel(
     }
 
     private var localFavoriteJob: Job? = null
+    private var localFavoriteFlag: Boolean? = null
 
     /**
      * 「已收藏」只认本地收藏快照，不看详情接口的 `is_favorite`：后者在多端互踢、换设备或
      * 同步落后时会与本地不一致，表现为「明明收藏了却显示未收藏」。
      *
-     * 从 `getComicDetail` 入口就开始观察，所以列表带来的种子数据也会被立刻纠正，
-     * 进页面的第一帧就是对的。
+     * 首个本地快照到达前保留当前漫画的收藏标记，避免详情缓存先返回时把已收藏重置为未收藏。
      */
     private fun observeLocalFavoriteFlag(albumId: Int) {
         localFavoriteJob?.cancel()
+        localFavoriteFlag = null
         localFavoriteJob = viewModelScope.launch {
             observeLocalFavorite(albumId).collect { isFavorite ->
+                localFavoriteFlag = isFavorite
                 _comicDetailState.update { state ->
                     val data = state.data?.takeIf { it.id == albumId } ?: return@update state
                     if (data.isCollect == isFavorite) {
@@ -378,23 +380,35 @@ class ComicDetailViewModel(
     // ids, so each id gets its OWN cachedIn flow — a single shared one would replay the
     // previous comic's pages while the new refresh is loading. Returning from the reader
     // re-collects the cached flow and shows loaded pages immediately (no skeleton); the
-    // screen then refreshes in the background and new comments prepend via paging diff.
-    private val commentPagerCache =
-        object : LinkedHashMap<Int, Flow<PagingData<Comment>>>(8, 0.75f, true) {
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<Int, Flow<PagingData<Comment>>>,
-            ): Boolean = size > COMMENT_PAGER_CACHE_SIZE
+    // screen refreshes in the background only after the first page gets stale.
+    private inner class CommentPager(comicId: Int) {
+        @Volatile var refreshedAt: Long? = null
+        val pages = Pager(
+            config = remotePagingConfig,
+            pagingSourceFactory = {
+                CommentPagingSource { page ->
+                    comicRepository.getCommentList(page, comicId).also { result ->
+                        if (page == 1 && result is NetWorkResult.Success) refreshedAt = System.nanoTime()
+                    }
+                }
+            },
+        ).flow.cachedIn(viewModelScope).combine(contentPreferences.blockedCommentKeywords) { pages, keywords ->
+            pages.filterBlockedComments(keywords)
         }
+    }
+
+    private val commentPagerCache = object : LinkedHashMap<Int, CommentPager>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, CommentPager>): Boolean =
+            size > COMMENT_PAGER_CACHE_SIZE
+    }
 
     fun commentPager(comicId: Int): Flow<PagingData<Comment>> =
-        commentPagerCache.getOrPut(comicId) {
-            Pager(
-                config = remotePagingConfig,
-                pagingSourceFactory = { CommentPagingSource { page -> comicRepository.getCommentList(page, comicId) } },
-            ).flow.cachedIn(viewModelScope).combine(contentPreferences.blockedCommentKeywords) { pages, keywords ->
-                pages.filterBlockedComments(keywords)
-            }
-        }
+        commentPagerCache.getOrPut(comicId) { CommentPager(comicId) }.pages
+
+    fun shouldRefreshComments(comicId: Int): Boolean {
+        val last = commentPagerCache[comicId]?.refreshedAt ?: return false
+        return System.nanoTime() - last >= java.util.concurrent.TimeUnit.MINUTES.toNanos(1)
+    }
 
     private val _commentComicState = MutableStateFlow(CommonUIState(data = null))
     val commentComicState = _commentComicState.asStateFlow()

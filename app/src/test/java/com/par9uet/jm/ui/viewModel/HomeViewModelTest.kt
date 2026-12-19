@@ -388,6 +388,33 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun reenteringHomeRefreshesOnlyAfterFiveMinutes() = runTest(scheduler) {
+        var now = 0L
+        val repo = FakeComicRepository(networkHandler = {
+            NetWorkResult.Success(listOf(page("rec", "推荐", listOf(item(7)))))
+        })
+        val settings = FakeSettings(recommendEnabled = true)
+        val vm = HomeViewModel(repo, settings, settings, settings, unreadStatus, settings, nowMillis = { now })
+        vm.setHomeActive(true)
+        try {
+            vm.refreshHome()
+            runCurrent()
+            vm.setHomeActive(false)
+            now = 299_999L
+            vm.setHomeActive(true)
+            runCurrent()
+            assertEquals(1, repo.networkPageCalls)
+            vm.setHomeActive(false)
+            now++
+            vm.setHomeActive(true)
+            runCurrent()
+            assertEquals(2, repo.networkPageCalls)
+        } finally {
+            vm.setHomeActive(false)
+        }
+    }
+
+    @Test
     fun temporarilyEmptyRefreshPreservesPreviouslyLoadedRecommendationTabsAndContent() = runTest(scheduler) {
         var first = true
         val repo = FakeComicRepository(networkHandler = {
@@ -401,15 +428,14 @@ class HomeViewModelTest {
         try {
             vm.refreshHome()
             runCurrent()
-            // 空响应不发布推荐栏目：首页回到内置分类的首屏，并立即加载它。
             vm.refreshSelectedHomeCategory()
             runCurrent()
 
             assertEquals(2, repo.networkPageCalls)
-            assertTrue(vm.homeState.value.categories.none { it.id.startsWith("net_") })
-            assertEquals("builtin_week_hot", vm.homeState.value.selectedCategoryId)
-            // 内置分类状态只保留真正由请求填充的内容；空响应不留下伪造的成功状态。
-            assertTrue(vm.homeState.value.states["builtin_week_hot"]?.content.isNullOrEmpty())
+            assertEquals("net_rec", vm.homeState.value.selectedCategoryId)
+            val retained = vm.homeState.value.states.getValue("net_rec")
+            assertEquals(listOf(7), retained.content.map { it.id })
+            assertFalse(retained.isLoading)
         } finally {
             vm.setHomeActive(false)
         }

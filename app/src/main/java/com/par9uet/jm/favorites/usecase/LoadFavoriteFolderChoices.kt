@@ -1,5 +1,6 @@
 package com.par9uet.jm.favorites.usecase
 
+import com.par9uet.jm.core.concurrent.SharedReads
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.withAuthenticationRecovery
 import com.par9uet.jm.favorites.data.FavoriteLocalMutation
@@ -16,6 +17,8 @@ class LoadFavoriteFolderChoices(
     private val session: FavoriteSession,
     private val localMutation: FavoriteLocalMutation,
 ) {
+    private val choices = SharedReads<FavoriteSessionSnapshot, NetWorkResult<Map<Int, String>>>()
+
     suspend fun hasCachedFolders(snapshot: FavoriteSessionSnapshot): Boolean =
         session.isCurrent(snapshot) && cachedChoices(snapshot).isNotEmpty()
 
@@ -27,7 +30,9 @@ class LoadFavoriteFolderChoices(
         if (cached.isNotEmpty()) return NetWorkResult.Success(cached)
 
         // A fresh account may already have folders even before the user opens Favorites.
-        return refresh(snapshot)
+        // Share the whole bound operation, not a request inside the session lock.
+        // Explicit refresh after a write always obtains a fresh snapshot.
+        return choices.read(snapshot) { refresh(snapshot) }
     }
 
     /** Refreshes folder metadata only, independent of the favorites sync cooldown. */

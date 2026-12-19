@@ -1,5 +1,6 @@
 package com.par9uet.jm.core
 import retrofit2.HttpException
+import com.par9uet.jm.core.network.trafficPause
 import com.par9uet.jm.core.network.AuthFailure
 import com.par9uet.jm.core.network.AuthenticatedSessionRequiredException
 import com.par9uet.jm.core.network.NetWorkResult
@@ -62,12 +63,18 @@ open class BaseRepository {
                 cause = error,
             )
         } catch (error: Exception) {
+            error.trafficPause()?.let {
+                return@withContext NetWorkResult.Error(it.message.orEmpty(), kind = NetworkErrorKind.Network, cause = it)
+            }
             logError(this@BaseRepository::class.java.simpleName, "$operation: ${error.message}")
             NetWorkResult.Error("$operation：${error.message ?: "未知错误"}")
         }
     }
 
     private fun handleException(e: Exception): NetWorkResult.Error {
+        e.trafficPause()?.let {
+            return NetWorkResult.Error(it.message.orEmpty(), kind = NetworkErrorKind.Network, cause = it)
+        }
         logError(this::class.java.simpleName, "请求异常: ${e.stackTraceToString()}")
         return when (e) {
             is SocketTimeoutException -> NetWorkResult.Error(

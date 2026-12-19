@@ -76,7 +76,7 @@ data/ repository/ retrofit/   历史命名保留
 - **UI 隔离**：`ui` 整体禁 `database` / `retrofit.model` / `favorites.data`；`ui/screens` 禁 `cache` / `network` / `storage` / `download.export` 及 `getKoin` / `koinInject`（依赖只能来自 ViewModel 或 `App` 组合根）；`ui/components` 禁 `ui.viewModel` 及所有 L3/L4 领域包；`ui/components`、`ui/glass` 禁 `ui.screens`。
 - **L2 不反向依赖 L1 组合层**：`ui/viewModel`、`favorites/presentation`、`favorites/sync`、`session` 禁 `ui.interaction` / `ui.haptics` / `ui.components` / `ui.glass` / `ui.screens`。`ui/models` 是纯数据 + 环境值子包，允许 L2 引用其中的位置数据。
 - **仓库契约领域化**：`ComicRepository`、`RemoteSettingRepository` 公开接口禁 `retrofit`，只返回领域模型；响应映射归 `repository/impl`。
-- **底层与设施单向性**：`network` / `retrofit` / `data` / `session` 互不反向依赖（`retrofit` 仅例外引用 `network` 的 OkHttp 工厂）；`coil` 禁 Compose / Koin / `ui` / `LocalSettingManager` / `DohManager`；`core` / `utils` / `image` / `contentfilter` / `launcher` / `database` 禁反向依赖领域包与 `ui`。
+- **底层与设施单向性**：`network` / `retrofit` / `data` / `session` 互不反向依赖（`retrofit` 仅例外引用 `network` 的 OkHttp 工厂与共享 API 队列）；`coil` 禁 Compose / Koin / `ui` / `LocalSettingManager` / `DohManager`；`core` / `utils` / `image` / `contentfilter` / `launcher` / `database` 禁反向依赖领域包与 `ui`。
 - **Worker 与导出边界**：`DownloadComicWorker` / `CacheMigrationWorker` 只做参数解析与调用协调器；`CachePathViewModel` 禁 `worker` / `androidx.work`；`download/export` 禁 `download.molecule`。
 
 **不建议机械拆分的部分**：`data` / `utils` / `core` / `database/model` / `retrofit/model`（高被依赖稳定契约）、`reader` 根包协作对象、`di` 组合根、`network`/`retrofit`/`coil` 读取 `storage` 窄偏好端口及 `cache.CacheBudget`。
@@ -109,7 +109,7 @@ data/ repository/ retrofit/   历史命名保留
 以下为未单独成篇、容易踩坑的跨层领域不变量：
 
 - **玻璃弹窗**：`GlassModal` / `GlassSurface` 必须放在 `GlassCaptureHost.overlayContent` 内（放 source 会静默退化纯色）；组件内禁自开 `GlassModal`；平板统一按当前窗口 75% 宽度；收藏筛选保留实色 `ModalBottomSheet`。
-- **列表 Paging 与封面**：搜索、评论（含历史）和周推荐共用 `RemotePaging.kt` 的配置、错误映射和原始页判定。收藏使用本地 Room 分页。收藏/评论历史/周推荐共用 `flatMapLatest` 内 `cachedIn(viewModelScope)` + 外层 `stateIn(..., Eagerly, PagingData.empty())`；`parseSearchSyntax` 同时生成可编辑文本和排除项。搜索路由与分页日志省略关键词和标签值。搜索排除标签只拼 `-tag` 交服务端，不做本地二次拉详情过滤；封面统一 `jm-cover-{id}` + `CoverWorkGate` + 独立 OkHttp 连接池（全局 12 / 每 host 4），网络响应先校验图片头，读取时按键移除遗留空缓存；`PullRefreshAndLoadMoreGrid` 顶圈只响应手势下拉。
+- **列表 Paging 与封面**：搜索、评论（含历史）和周推荐共用 `RemotePaging.kt` 的配置、错误映射和原始页判定。收藏使用本地 Room 分页。收藏/评论历史/周推荐共用 `flatMapLatest` 内 `cachedIn(viewModelScope)` + 外层 `stateIn(..., Eagerly, PagingData.empty())`；`parseSearchSyntax` 同时生成可编辑文本和排除项。搜索路由与分页日志省略关键词和标签值。搜索排除标签只拼 `-tag` 交服务端，不做本地二次拉详情过滤；封面统一 `jm-cover-{id}` + `CoverWorkGate` + 独立 OkHttp Dispatcher（全局 12 / 每 host 4，实际传输受共享图片队列限制），网络响应先校验图片头，读取时按键移除遗留空缓存；`PullRefreshAndLoadMoreGrid` 顶圈只响应手势下拉。
   - 首页和分页网格以业务 key 锚定条目，以连续布局索引判断视口。新增跨列头部须同步映射数据索引。若引入吸顶或非连续布局，先更换视口判定。首页和收藏仅在静止时按滚动方向预热本地封面，规则与测试见[网格决策](docs/architecture-work.md)。
 - **缓存额度与清理（`cache/CacheBudget`）**：
   - `UNLIMITED_MB = -1` 必须穿透 `LocalSetting` coerce（**禁夹成 256**）；有限值 snap 到 512 MB / 1 / 2 / 4 / 8 GB；无限额度时各组件按 `MAX_TOTAL_MB` 算技术上限，但 `overBudget` 恒为 `false`。
@@ -117,10 +117,15 @@ data/ repository/ retrofit/   历史命名保留
   - `*DiskCacheMb/Bytes` 入参是总额度，`componentMbToBytes` 入参是已分享额的组件 MB，禁止二次套份额。
   - 手动与冷启动清理共用 `CacheCleanupOperations` 单 Mutex；封面与阅读缓存分别走 Coil 日志协议与 `ReaderImagePipeline.clearDiskCache` 代次协议，不直删活跃目录。
   - 自定义 SAF 下载目录字节通过 `ExternalDownloadSize` **同时并入 `DOWNLOAD` 与 `ALL`**，授权失效必须透出错误而非静默返回 0。**已知缺口**：`DownloadManager.clearDownloadedCache` 尚未删除自定义 SAF 路径下的下载文件。
+- **网络调度**：内置 SDK、登录、线路探测、章节备用线路及公开 Retrofit 共用 `apiTraffic`。进程内同时只发一个业务请求，响应体读完或关闭后间隔 200 ms。交互操作和当前章节优先，其次是可见内容、评论与翻页、后台维护。收藏元数据逐条补齐。同步拦截器在 OkHttp 工作线程排队，取消时退出。
+  - 图片使用独立的 `imageTraffic`，阅读、封面、下载和测速合计最多两路，其中后台最多一路。就绪队列优先当前阅读页，其次是可见封面。
+  - 两个队列分别持久化冷却截止时间。业务 API 的 403 和两类请求的 429 默认暂停 60 秒，优先采用 `Retry-After`，单次冷却及重启恢复均以 15 分钟为上限；图片 403 仅在带有效等待时间时暂停整个图片队列，普通 403 只影响该资源。503 带有效等待时间时也暂停。冷却期间保留缓存读取，网络请求提示剩余秒数。
+  - HTTP 500 逐档降为单路、间隔 500 / 1,000 / 2,000 ms；冷却后从至少 1,000 ms 间隔恢复，重定向与 304 不打断计数，每连续 3 次成功回升一档，直至正常。普通读取遇到传输错误、502–504 最多再试一次，内置 SDK 还处理 421；写请求不自动重放。
+  - `SharedReads` 合并账号会话、语言及参数相同的在途漫画查询，最后一个订阅者离开时取消。详情成功缓存 30 秒，收藏状态以本地快照为准。返回详情时 1 分钟内复用评论，发言成功立即刷新。远程图床配置成功后持久化 6 小时。
 - **阅读器链路**：`ReaderImagePipeline` (L2) → `ReaderSourceLoader` (L3) → `ReaderBitmapCache` + `ReaderImageDiskCache` (L4，源文件与解码文件留在同一原子以保清理锁序与代次原子性)。ViewModel 只读根包 ReaderPagePipeline，具体管线由 di 绑定。ReaderConcurrencyPolicy 统一计算解码、网络和后台槽位。
-  内置章节页表主备竞速时，取消直接传到落败线路的 HTTP 请求，备用结果不等待同步 SDK 退出。图片请求在响应头交接时被取消，也必须关闭响应并释放网络槽位。
+  内置章节页表按会话、语言缓存 3 分钟，收藏和评论不影响复用。主线和一条备用线路串行，总预算 25 秒；首选主线时最多等 8 秒，已有优选备用线路时先给它 4 秒，失败再换线。超时取消传递到底层 HTTP 请求。图片请求在响应头交接时被取消，也必须关闭响应并释放网络槽位。
 - **首页 / 历史 / 收藏 / 语言 / 过滤**：
-  - 首页 `/promote` 在 `ComicRepositoryImpl` 排除栏目 `1001`（书库）/ `1002`（小说）；首屏仅加载当前选中栏目；失败按 2 / 5 / 15 / 30 / 60s 退避且不缓存空结果。
+  - 首页 `/promote` 在 `ComicRepositoryImpl` 排除栏目 `1001`（书库）/ `1002`（小说）；首屏仅加载当前选中栏目；无缓存时失败按 2 / 5 / 15 / 30 / 60s 退避。有内容时，5 分钟后返回首页刷新；失败或空响应保留已有内容，1 分钟后返回可重试。
   - 远端历史仅单次 `getWatchHistory(1)`（官方上限 20 条无翻页）；展示时用本机 `ReadHistoryManager` 合并为合集卡片，删除必须提交原始服务端章节 id。
   - 收藏分页与草稿计数使用同一 `FavoritesQuery` 和 `favorites/data/FavoriteQueries.kt` 的 SQL 构造器。草稿只触发计数，应用后才更换分页。
   - 收藏同步唯一入口 `favorites/sync/FavoriteSyncController`，仅进收藏页自动触发并共用账号级 60s 成功冷却；本地收藏模式退出（`LocalModeCoordinator`）须按「登录确认 → 推送意图 → 全量同步」**全成功才**关闭模式，期间 `LocalFavoriteOperationGate` 单例互斥拒绝修改，拦截抛 `LocalModeUnavailableException`（非鉴权失败）。

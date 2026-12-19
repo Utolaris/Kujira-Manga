@@ -1,5 +1,6 @@
 package com.par9uet.jm.reader
 
+import com.par9uet.jm.core.network.TrafficPaused
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import com.par9uet.jm.network.DeviceWebViewUserAgent
+import com.par9uet.jm.network.TrafficPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -107,6 +109,7 @@ internal class ReaderRemoteFetcher(
             null
         }
         if (earlyPrimary != null) {
+            earlyPrimary.exceptionOrNull()?.let { if (it is TrafficPaused) throw it }
             earlyPrimary.getOrNull()?.let { opened ->
                 readOpened(opened, shouldPreempt).getOrNull()?.let { return@supervisorScope it }
             }
@@ -161,7 +164,7 @@ internal class ReaderRemoteFetcher(
             permit = acquirePermit()
             if (shouldPreempt()) throw ReaderBackgroundPreempted()
             val startedAt = clockMillis()
-            call = client.newCall(imageRequest(url))
+            call = client.newCall(imageRequest(url, permit.foreground))
             response = awaitResponse(call, shouldPreempt) {
                 observer.onRequestStarted(url, candidate, call)
                 if (candidate == ReaderRemoteCandidate.SECONDARY) {
@@ -369,7 +372,8 @@ internal class ReaderRemoteFetcher(
         if (wasActive || discarded != null) observer.onHedgeLoserCanceled()
     }
 
-    private fun imageRequest(url: String): Request = Request.Builder()
+    private fun imageRequest(url: String, foreground: Boolean): Request = Request.Builder()
+        .tag(TrafficPriority::class.java, if (foreground) TrafficPriority.INTERACTIVE else TrafficPriority.BACKGROUND)
         .url(url)
         .get()
         .header("Accept", "image/webp,image/*,*/*;q=0.8")

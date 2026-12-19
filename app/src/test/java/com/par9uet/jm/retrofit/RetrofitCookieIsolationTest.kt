@@ -45,7 +45,7 @@ class RetrofitCookieIsolationTest {
                 val request = server.takeRequest()
                 assertEquals(path, request.target)
                 assertNull(request.headers["Cookie"])
-                assertEquals("${PublicApiSignature.timestamp},2.1.14", request.headers["Tokenparam"])
+                assertEquals("${PublicApiSignature.timestamp},2.1.15", request.headers["Tokenparam"])
                 assertEquals(PublicApiSignature.token, request.headers["Token"])
             }
         }
@@ -56,7 +56,7 @@ class RetrofitCookieIsolationTest {
             MockWebServer().use { backupServer ->
                 primaryServer.start()
                 backupServer.start()
-                primaryServer.enqueue(MockResponse.Builder().code(500).body("boom").build())
+                primaryServer.enqueue(MockResponse.Builder().code(502).body("boom").build())
                 backupServer.enqueue(MockResponse.Builder().code(200).body("ok-from-backup").build())
 
                 val primaryUrl = primaryServer.url("/").toString().removeSuffix("/")

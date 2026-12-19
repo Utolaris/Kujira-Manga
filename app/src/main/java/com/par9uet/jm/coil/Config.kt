@@ -1,5 +1,6 @@
 package com.par9uet.jm.coil
 
+import com.par9uet.jm.network.imageTraffic
 import android.content.Context
 import coil.ImageLoader
 import coil.disk.DiskCache
@@ -25,7 +26,7 @@ private val cdnHeaderInterceptor = Interceptor { chain ->
 
 /**
  * 封面专用 ImageLoader：独立 Dispatcher，连接池与 CDN 客户端共享。
- * 传输层上限：全局 12、每 host 4；带门控参数的封面另由 Fetcher 限制为两路。
+ * Dispatcher 上限 12、每 host 4；实际网络传输同阅读、下载共享两路。
  */
 fun createAsyncImageLoader(
     context: Context,
@@ -61,6 +62,8 @@ fun createAsyncImageLoader(
                     writeSeconds = 30,
                     callSeconds = 40,
                 )
+                .addInterceptor(imageTraffic.cacheDuringPause)
+                .addNetworkInterceptor(imageTraffic)
                 .addInterceptor(cdnHeaderInterceptor)
                 .addInterceptor(validateJmImageResponse)
                 .addNetworkInterceptor(restrictCommentEmojiRedirects)

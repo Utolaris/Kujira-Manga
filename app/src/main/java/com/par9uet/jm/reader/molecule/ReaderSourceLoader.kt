@@ -1,5 +1,6 @@
 package com.par9uet.jm.reader.molecule
 
+import com.par9uet.jm.core.network.TrafficPaused
 import com.par9uet.jm.reader.MAX_VISIBLE_SOURCE_ATTEMPTS
 import com.par9uet.jm.reader.READER_MAX_SOURCE_BYTES
 import com.par9uet.jm.reader.ReaderBackgroundPreempted
@@ -211,6 +212,7 @@ internal class ReaderSourceLoader(
                 } catch (error: ReaderBackgroundPreempted) {
                     throw error
                 } catch (error: Throwable) {
+                    if (error is TrafficPaused) throw error
                     lastError = error
                     remainingUrls = urls.filterNot(attemptedUrls::contains)
                 }
@@ -228,6 +230,7 @@ internal class ReaderSourceLoader(
                     )
                 }
                 lastError = attempt.exceptionOrNull() ?: lastError
+                if (lastError is TrafficPaused) throw lastError
             }
             throw lastError ?: ReaderImageException("网络错误")
         }
@@ -238,6 +241,7 @@ internal class ReaderSourceLoader(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                if (error is TrafficPaused) throw ReaderImageException(error.message.orEmpty(), error)
                 networkError = error
             }
         }
@@ -250,6 +254,7 @@ internal class ReaderSourceLoader(
             } catch (_: ReaderBackgroundPreempted) {
                 handle.awaitBackgroundTurn()
             } catch (error: Throwable) {
+                if (error is TrafficPaused) throw ReaderImageException(error.message.orEmpty(), error)
                 networkError = error
                 break
             }
@@ -261,6 +266,7 @@ internal class ReaderSourceLoader(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                if (error is TrafficPaused) throw ReaderImageException(error.message.orEmpty(), error)
                 networkError = error
             }
         }

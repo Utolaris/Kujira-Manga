@@ -118,6 +118,7 @@ class ComicDetailViewModelTest {
             environment.viewModel.commentPager(11).collectLatest(presenter::collectFrom)
         }
         runCurrent()
+        org.junit.Assert.assertFalse(environment.viewModel.shouldRefreshComments(11))
         assertEquals(listOf(clean.copy(replyCommentList = emptyList())), presenter.snapshot().items)
         keywords.value = emptyList()
         runCurrent()

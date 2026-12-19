@@ -47,7 +47,7 @@ RULES = [
     ("repository/ComicRepository.kt repository/RemoteSettingRepository.kt", "retrofit.", ""),
     ("retrofit/model/RemoteSettingResponse.kt", "core.model.", ""),
     ("network", "repository. data. session. retrofit.", ""),
-    ("retrofit", "data. session. network.", "network.applyAppHttpDefaults network.applyHttpLogging"),
+    ("retrofit", "data. session. network.", "network.applyAppHttpDefaults network.applyHttpLogging network.apiTraffic"),
     ("data", "reader. repository. session.", ""),
     ("session", "ui. data. repository.", "data.models."),
     ("core", DOMAIN + " ui. network.", ""),

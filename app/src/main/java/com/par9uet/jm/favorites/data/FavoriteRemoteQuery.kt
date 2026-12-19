@@ -1,6 +1,7 @@
 package com.par9uet.jm.favorites.data
 
 import com.par9uet.jm.network.AuthenticatedEmbeddedClient
+import com.par9uet.jm.network.backgroundApiRead
 import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
 import com.par9uet.jm.favorites.data.FavoriteRemoteItem
 import io.github.jukomu.jmcomic.api.model.FavoriteQuery
@@ -52,7 +53,7 @@ class EmbeddedFavoriteRemoteQuery(
         }
     }
 
-    override suspend fun getMetadata(albumId: Int): FavoriteMetadataPayload = withContext(backgroundIoDispatcher()) {
+    override suspend fun getMetadata(albumId: Int): FavoriteMetadataPayload = withContext(backgroundIoDispatcher() + backgroundApiRead) {
         requireNotNull(
             authenticatedEmbeddedClient.getAlbum(albumId.toString())
         ).toFavoriteMetadataPayload()

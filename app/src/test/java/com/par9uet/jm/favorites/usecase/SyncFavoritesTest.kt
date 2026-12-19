@@ -39,7 +39,7 @@ class SyncFavoritesTest {
         val result = SyncFavorites(remote, local, session) { 0L }.synchronize(session.snapshot())
         assertTrue(result is NetWorkResult.Success)
         assertEquals((1..1_000).toList(), local.appliedMetadata)
-        assertTrue(peak.get() in 1..4)
+        assertEquals(1, peak.get())
         assertEquals(0, active.get())
     }
 

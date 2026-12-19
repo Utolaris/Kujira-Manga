@@ -1,5 +1,6 @@
 package com.par9uet.jm.image
 
+import com.par9uet.jm.core.network.TrafficPaused
 import kotlinx.coroutines.CancellationException
 import java.io.EOFException
 import java.io.InterruptedIOException
@@ -64,6 +65,7 @@ internal fun classifyImageHostFailure(
 ): ImageHostFailureKind {
     // 取消优先级最高：即使包装异常同时携带了 HTTP 提示，也绝不惩罚主机。
     if (throwable?.isCancellation() == true) return ImageHostFailureKind.CANCELLED
+    if (throwable is TrafficPaused) return ImageHostFailureKind.UNKNOWN
     if (httpCodeHint != null) return classifyHttpCodeFailure(httpCodeHint)
     if (throwable == null) return ImageHostFailureKind.UNKNOWN
 

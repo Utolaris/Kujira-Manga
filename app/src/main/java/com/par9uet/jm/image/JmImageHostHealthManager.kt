@@ -1,5 +1,6 @@
 package com.par9uet.jm.image
 
+import com.par9uet.jm.network.imageTraffic
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -292,6 +293,8 @@ internal class JmImageHostHealthManager(
     // newBuilder() inherits DNS and cookie jar from the injected base client, so init
     // and network-change probes use the same resolver as every other app-owned request.
     private val probeClient = baseHttpClient.newBuilder()
+        .addInterceptor(imageTraffic.cacheDuringPause)
+        .addNetworkInterceptor(imageTraffic)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .callTimeout(4, TimeUnit.SECONDS)

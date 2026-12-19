@@ -1,5 +1,6 @@
 package com.par9uet.jm.retrofit.interceptor
 
+import com.par9uet.jm.core.network.TrafficPaused
 import com.par9uet.jm.storage.ApiEndpointPreference
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -50,7 +51,7 @@ class BaseUrlInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
-        val candidates = if (original.method == "GET") candidateEndpoints() else listOf(getBaseUrl())
+        val candidates = if (original.method == "GET") candidateEndpoints().take(2) else listOf(getBaseUrl())
         var lastError: IOException? = null
 
         for ((index, baseUrl) in candidates.withIndex()) {
@@ -58,14 +59,14 @@ class BaseUrlInterceptor(
             val request = rewriteRequest(original, baseUrl)
             try {
                 val response = chain.proceed(request)
-                if (response.isSuccessful || isLast) {
+                if (response.code !in 502..504 || isLast) {
                     return response
                 }
                 // OkHttp forbids starting another exchange while the previous response is open.
                 response.close()
             } catch (error: IOException) {
                 lastError = error
-                if (isLast) throw error
+                if (isLast || chain.call().isCanceled() || error is TrafficPaused) throw error
             }
         }
         throw lastError ?: IOException("无可用 API 节点")

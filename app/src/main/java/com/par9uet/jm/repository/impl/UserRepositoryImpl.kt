@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.MultipartBody
 import okhttp3.Request
+import com.par9uet.jm.core.network.trafficPause
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -122,7 +123,7 @@ class UserRepositoryImpl(
             } catch (e: Exception) {
                 logError(LoginSessionGate.TAG, "authenticateCandidate EXCEPTION origin=$origin: ${e.message}")
                 NetWorkResult.Error(
-                    message = "内置API登录失败：" + (e.message ?: "未知错误"),
+                    message = e.trafficPause()?.message ?: ("内置API登录失败：" + (e.message ?: "未知错误")),
                     authFailure = e.classifyAuthFailure()
                 )
             }

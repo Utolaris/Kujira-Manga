@@ -100,8 +100,8 @@ class EmbeddedComicDataSourceContractTest {
         val result = resolveComicPicListWithBudget(
             hasPreferredAlternate = false,
             totalBudgetMs = 2_000L,
-            preferredHeadstartMs = 100L,
-            primaryHedgeDelayMs = 500L,
+            preferredTimeoutMs = 100L,
+            primaryTimeoutMs = 500L,
             fetchAlternate = { _, _ ->
                 alternateCalls.incrementAndGet()
                 "alt"
@@ -114,15 +114,19 @@ class EmbeddedComicDataSourceContractTest {
     }
 
     @Test
-    fun `resolveComicPicListWithBudget hedges slow primary and cancels loser when alternate wins`() = runBlocking {
+    fun `resolveComicPicListWithBudget cancels slow primary before alternate starts`() = runBlocking {
         val primaryCancelled = AtomicBoolean(false)
         val primaryEntered = CompletableDeferred<Unit>()
         val result = resolveComicPicListWithBudget(
             hasPreferredAlternate = false,
             totalBudgetMs = 2_000L,
-            preferredHeadstartMs = 50L,
-            primaryHedgeDelayMs = 40L,
-            fetchAlternate = { _, _ -> "alt-win" },
+            preferredTimeoutMs = 50L,
+            primaryTimeoutMs = 40L,
+            fetchAlternate = { hosts, _ ->
+                assertTrue(primaryCancelled.get())
+                assertEquals(1, hosts)
+                "alt-win"
+            },
             fetchPrimary = {
                 primaryEntered.complete(Unit)
                 try {
@@ -182,8 +186,8 @@ class EmbeddedComicDataSourceContractTest {
                 resolveComicPicListWithBudget(
                     hasPreferredAlternate = false,
                     totalBudgetMs = 20_000L,
-                    preferredHeadstartMs = 50L,
-                    primaryHedgeDelayMs = 0L,
+                    preferredTimeoutMs = 50L,
+                    primaryTimeoutMs = 500L,
                     fetchAlternate = { _, _ ->
                         primaryReading.await()
                         "alternate"
@@ -214,8 +218,8 @@ class EmbeddedComicDataSourceContractTest {
         val result = resolveComicPicListWithBudget(
             hasPreferredAlternate = true,
             totalBudgetMs = 2_000L,
-            preferredHeadstartMs = 40L,
-            primaryHedgeDelayMs = 500L,
+            preferredTimeoutMs = 40L,
+            primaryTimeoutMs = 500L,
             fetchAlternate = { maxHosts, _ ->
                 if (maxHosts == 1) {
                     try {
@@ -227,7 +231,11 @@ class EmbeddedComicDataSourceContractTest {
                     "other-alt"
                 }
             },
-            fetchPrimary = { "primary-fallback" },
+            fetchPrimary = { remaining ->
+                assertTrue(preferredCancelled.get())
+                assertTrue(remaining in 1L..1_990L)
+                "primary-fallback"
+            },
         )
 
         assertEquals("primary-fallback", result)

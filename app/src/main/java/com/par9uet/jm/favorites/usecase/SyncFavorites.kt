@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.par9uet.jm.favorites.data.FavoriteLocalSync
 import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
 import com.par9uet.jm.favorites.data.causeChainText
+import com.par9uet.jm.favorites.data.isFavoriteRateLimit
 import com.par9uet.jm.favorites.data.toFavoriteSyncError
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.favorites.data.FAVORITE_SCOPE_ALL
@@ -17,9 +18,6 @@ import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
 import kotlinx.coroutines.CancellationException
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /** Coordinates persistent favorite synchronization without owning favorite persistence. */
@@ -225,42 +223,25 @@ class SyncFavorites(
         ids: List<Int>,
         failFast: Boolean,
         onProgress: (FavoriteSyncProgress) -> Unit,
-    ): MetadataFetchResult = coroutineScope {
+    ): MetadataFetchResult = withContext(backgroundIoDispatcher()) {
         val distinctIds = ids.distinct()
-        if (distinctIds.isEmpty()) return@coroutineScope MetadataFetchResult(emptyList(), 0)
+        if (distinctIds.isEmpty()) return@withContext MetadataFetchResult(emptyList(), 0)
         val startedAt = elapsedRealtime()
-        val resultsByIndex = arrayOfNulls<Result<FavoriteMetadataPayload>>(distinctIds.size)
-        val lock = Any()
-        var nextIndex = 0
-        var completed = 0
-        // Keep a fixed worker set even for thousands of missing records. A semaphore around
-        // one coroutine per comic still allocates and schedules the entire collection up front.
-        List(minOf(FAVORITE_METADATA_CONCURRENCY, distinctIds.size)) {
-            async(backgroundIoDispatcher()) {
-                while (true) {
-                    val index = synchronized(lock) {
-                        if (nextIndex == distinctIds.size) return@async
-                        nextIndex++
-                    }
-                    val result = try {
-                        check(session.isCurrent(sessionSnapshot)) { "登录账号已变化" }
-                        val metadata = remoteQuery.getMetadata(distinctIds[index])
-                        check(session.isCurrent(sessionSnapshot)) { "登录账号已变化" }
-                        Result.success(metadata)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
-                    synchronized(lock) {
-                        resultsByIndex[index] = result
-                        completed++
-                        onProgress(FavoriteSyncProgress(completed, distinctIds.size, "漫画元数据"))
-                    }
-                }
+        // One background request at a time keeps the session lock free between records.
+        val results = distinctIds.mapIndexed { index, id ->
+            check(session.isCurrent(sessionSnapshot)) { "登录账号已变化" }
+            val result = try {
+                Result.success(remoteQuery.getMetadata(id))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (error.isFavoriteRateLimit()) throw error
+                Result.failure(error)
             }
-        }.awaitAll()
-        val results = resultsByIndex.map { checkNotNull(it) }
+            check(session.isCurrent(sessionSnapshot)) { "登录账号已变化" }
+            onProgress(FavoriteSyncProgress(index + 1, distinctIds.size, "漫画元数据"))
+            result
+        }
         val failures = results.count { it.isFailure }
         log(
             "FavoritesSync",
@@ -281,6 +262,5 @@ class SyncFavorites(
 
     private companion object {
         const val FAVORITE_REMOTE_PAGE_SIZE = 20
-        const val FAVORITE_METADATA_CONCURRENCY = 4
     }
 }

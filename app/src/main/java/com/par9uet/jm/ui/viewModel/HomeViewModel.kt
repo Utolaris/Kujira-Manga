@@ -35,6 +35,7 @@ class HomeViewModel(
     unreadStatus: com.par9uet.jm.notification.model.NotificationUnreadStatus,
     contentLanguagePreferences: ContentLanguagePreferences,
     private val startupHome: StartupHomeLoad = StartupHomeLoad(),
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ViewModel() {
     /** HomeScreen collects these instead of service-locating LocalSettingManager. */
     val preferenceRecommendEnabled = recommendationPreferences.preferenceRecommendEnabled
@@ -81,6 +82,7 @@ class HomeViewModel(
     private var lastAppLanguage = appLanguage.value
     private val homeCategoryCache =
         mutableMapOf<String, List<Comic>>()
+    private var nextPromoteRefresh = 0L
     private var networkHomeCache: List<HomeComicSwiperItem>? = null
     private val activeCategoryLoads = mutableMapOf<String, HomeRequestToken>()
     private var homeActive = false
@@ -141,6 +143,7 @@ class HomeViewModel(
             val cached = networkHomeCache
             if (cached != null) {
                 applyPromoteHome(cached)
+                refreshStalePromote()
             } else {
                 loadPromoteSections()
             }
@@ -163,7 +166,15 @@ class HomeViewModel(
         } else if (shouldRetryPromote()) {
             promoteRetryAttempt = 0
             loadPromoteSections()
+        } else {
+            refreshStalePromote()
         }
+    }
+
+    private fun refreshStalePromote() {
+        if (homeActive && networkHomeCache != null && preferenceRecommendEnabled.value &&
+            lastAppLanguage == appLanguage.value && nowMillis() >= nextPromoteRefresh
+        ) loadPromoteSections()
     }
 
     private fun shouldRetryPromote(): Boolean =
@@ -286,13 +297,15 @@ class HomeViewModel(
                 val result = comicRepository.getNetworkHomePage()
                 ensureActive()
                 if (!isCurrentHomeRequest(token)) return@launch
+                nextPromoteRefresh = nowMillis() + 60_000L
                 when (result) {
                     is NetWorkResult.Success -> {
                         // 空响应不算可用推荐：不能被缓存成整个进程的成功结果，否则再也没有补齐栏目的机会，
                         // 只有拿到非空栏目目录才算这次推荐请求成功。
-                        val hasContent = result.data.isNotEmpty()
+                        val hasContent = result.data.any { it.list.isNotEmpty() }
                         promoteRetryNeeded = !hasContent
                         if (hasContent) {
+                            nextPromoteRefresh = nowMillis() + 5 * 60_000L
                             networkHomeCache = result.data
                             promoteRetryAttempt = 0
                             applyPromoteHome(result.data)
@@ -325,7 +338,8 @@ class HomeViewModel(
                                 )
                             }
 
-                            else -> applyEmbeddedHome()
+                            networkHomeCache == null -> applyEmbeddedHome()
+                            else -> Unit
                         }
                     }
                 }
@@ -375,9 +389,7 @@ class HomeViewModel(
         if (allInfos.any { it.id.startsWith(NETWORK_CATEGORY_PREFIX) }) {
             allInfos.firstOrNull { it.id == selected && it.content.isNotEmpty() }
                 ?.let { info ->
-                    val existing = newStates[info.id]
-                    newStates[info.id] = existing?.copy(content = info.content)
-                        ?: HomeCategoryLoadState(content = info.content)
+                    newStates[info.id] = HomeCategoryLoadState(content = info.content)
                 }
         }
         _homeState.value = HomeUIState(
