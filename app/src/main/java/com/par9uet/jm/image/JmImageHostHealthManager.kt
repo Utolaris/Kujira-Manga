@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.SystemClock
 import androidx.core.content.edit
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.network.DeviceWebViewUserAgent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -411,7 +412,7 @@ internal class JmImageHostHealthManager(
         val request = Request.Builder()
             .url("https://$host$IMAGE_PROBE_PATH")
             .head()
-            .header("X-Requested-With", "com.JMComic3.app")
+            .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
             .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
             .build()
         val call = probeClient.newCall(request)

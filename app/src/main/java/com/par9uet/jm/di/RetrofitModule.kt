@@ -1,6 +1,7 @@
 package com.par9uet.jm.di
 
 import com.par9uet.jm.data.models.AVAILABLE_APIS
+import com.par9uet.jm.network.DeviceWebViewUserAgent
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.retrofit.createPublicRetrofit
 import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
@@ -18,6 +19,7 @@ val retrofitModule = module {
             dns = get<DohManager>(),
             connectionPool = get(),
             httpCache = get(),
+            userAgentProvider = DeviceWebViewUserAgent::currentOrChromeFallback,
         )
     }
     single { get<Retrofit>().create(ComicService::class.java) }

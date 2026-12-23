@@ -34,7 +34,7 @@ internal fun executeNotificationRequest(
         path.split('/').forEach { addPathSegment(it) }
         if (method == "GET") parameters.forEach { (key, value) -> addQueryParameter(key, value) }
     }.build()
-    val timestamp = (System.currentTimeMillis() / 1000).toString()
+    val timestamp = OfficialApiSignature.processTimestamp
     val request = Request.Builder().url(url)
         .signOfficialApi(timestamp)
     if (method == "POST") request.post(MultipartBody.Builder().setType(MultipartBody.FORM).apply {

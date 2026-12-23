@@ -112,11 +112,13 @@ class LanguageAwareJmApiClientTest {
         private val http = OkHttpClient.Builder().cookieJar(context.client.cookieJar).addInterceptor { chain ->
             // 生产中的 SDK 重试拦截器会把占位域替换为活动 API 域。
             val original = chain.request()
+            val sdkTimestamp = original.header("tokenparam")?.substringBefore(',')?.takeIf { it.isNotEmpty() }
             val routed = original.newBuilder()
                 .url(original.url.newBuilder().host("offline.invalid").build()).build()
             chain.proceed(routed
                 .withEmbeddedLang(listOf("offline.invalid"), EmbeddedRequestLanguageScope.current(provider))
                 .withOfficialApiRequest(listOf("offline.invalid")))
+                .reencryptOfficialResponseForSdk(sdkTimestamp)
         }.addInterceptor { chain ->
             val request = chain.request()
             if (request.url.encodedPath != "/album") throw UnknownHostException("offline test")

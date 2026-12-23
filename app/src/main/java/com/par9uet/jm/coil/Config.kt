@@ -7,6 +7,7 @@ import coil.memory.MemoryCache
 import java.io.File
 import com.par9uet.jm.cache.CacheBudget
 import com.par9uet.jm.cache.getCommonCacheDir
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.network.DeviceWebViewUserAgent
 import com.par9uet.jm.network.applyAppHttpDefaults
 import okhttp3.Cache
@@ -18,6 +19,7 @@ import okhttp3.OkHttpClient
 
 private val cdnHeaderInterceptor = Interceptor { chain ->
     val request = chain.request().newBuilder()
+        .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
         .build()
     chain.proceed(request)

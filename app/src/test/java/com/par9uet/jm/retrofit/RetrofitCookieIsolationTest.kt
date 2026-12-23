@@ -2,6 +2,7 @@ package com.par9uet.jm.retrofit
 
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.network.encryptOfficialResponse
+import com.par9uet.jm.network.DeviceWebViewUserAgent
 import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
 import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import com.par9uet.jm.retrofit.service.ComicService
@@ -24,7 +25,12 @@ class RetrofitCookieIsolationTest {
             val endpoint = object : ApiEndpointPreference {
                 override val apiEndpoint = MutableStateFlow(server.url("/").toString())
             }
-            val retrofit = createPublicRetrofit(BaseUrlInterceptor(endpoint), ToastManager(), Dns.SYSTEM)
+            val retrofit = createPublicRetrofit(
+                baseUrlInterceptor = BaseUrlInterceptor(endpoint),
+                toastManager = ToastManager(),
+                dns = Dns.SYSTEM,
+                userAgentProvider = DeviceWebViewUserAgent::currentOrChromeFallback,
+            )
             val comics = retrofit.create(ComicService::class.java)
             val settings = retrofit.create(RemoteSettingService::class.java)
             for ((index, path) in listOf("/promote?lang=CN", "/setting", "/promote?lang=CN").withIndex()) {
@@ -47,6 +53,8 @@ class RetrofitCookieIsolationTest {
                 assertNull(request.headers["Cookie"])
                 assertEquals("${PublicApiSignature.timestamp},2.1.14", request.headers["Tokenparam"])
                 assertEquals(PublicApiSignature.token, request.headers["Token"])
+                assertEquals("com.a7m3p9xv.t6qk2z8.app", request.headers["X-Requested-With"])
+                assertEquals(DeviceWebViewUserAgent.currentOrChromeFallback(), request.headers["User-Agent"])
             }
         }
     }

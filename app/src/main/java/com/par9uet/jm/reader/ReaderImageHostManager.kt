@@ -1,6 +1,7 @@
 package com.par9uet.jm.reader
 
 import android.os.SystemClock
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.image.JmImageHostHealthManager
 import com.par9uet.jm.image.isJmImagePathAllowed
 import com.par9uet.jm.network.DeviceWebViewUserAgent
@@ -75,7 +76,7 @@ internal class ReaderImageHostManager(
                 val request = Request.Builder()
                     .url(warmupUrl)
                     .head()
-                    .header("X-Requested-With", "com.JMComic3.app")
+                    .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
                     .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
                     .build()
                 val call = httpClient.newCall(request)

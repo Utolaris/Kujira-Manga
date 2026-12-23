@@ -18,6 +18,7 @@ import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
 import com.par9uet.jm.retrofit.model.LoginResponse
 import com.par9uet.jm.core.network.NetWorkResult
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.core.network.map
 import com.par9uet.jm.retrofit.model.UserHistoryComicListResponse
 import com.par9uet.jm.retrofit.model.UserHistoryCommentListResponse
@@ -433,7 +434,7 @@ private fun executeDailyCheckIn(
         .host(JmConstants.PLACEHOLDER_HOST)
         .addPathSegment("daily_chk")
         .build()
-    val timestamp = (System.currentTimeMillis() / 1000).toString()
+    val timestamp = OfficialApiSignature.processTimestamp
     val body = MultipartBody.Builder()
         .setType(MultipartBody.FORM)
         .addFormDataPart("user_id", userId)

@@ -22,6 +22,7 @@ internal fun createPublicRetrofit(
     dns: Dns,
     connectionPool: ConnectionPool = ConnectionPool(5, 60, TimeUnit.SECONDS),
     httpCache: Cache? = null,
+    userAgentProvider: () -> String = { "" },
 ): Retrofit {
     val client = OkHttpClient.Builder()
         .applyAppHttpDefaults(
@@ -35,7 +36,7 @@ internal fun createPublicRetrofit(
         )
         .addInterceptor(ToastInterceptor(toastManager))
         .addInterceptor(baseUrlInterceptor)
-        .addInterceptor(TokenInterceptor())
+        .addInterceptor(TokenInterceptor(userAgentProvider))
         .applyHttpLogging()
         .cookieJar(CookieJar.NO_COOKIES)
         .build()

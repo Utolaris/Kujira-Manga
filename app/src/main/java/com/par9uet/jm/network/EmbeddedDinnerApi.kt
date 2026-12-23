@@ -1,5 +1,6 @@
 package com.par9uet.jm.network
 
+import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.core.net.model.JmApiResponse
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 import io.github.jukomu.jmcomic.core.constant.JmConstants
@@ -17,7 +18,7 @@ class EmbeddedDinnerApi(private val clientProvider: () -> JmApiClient) {
         val url = HttpUrl.Builder().scheme("https").host(JmConstants.PLACEHOLDER_HOST).addPathSegment(path).apply {
             parameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
-        val timestamp = (System.currentTimeMillis() / 1000).toString()
+        val timestamp = OfficialApiSignature.processTimestamp
         val request = Request.Builder().url(url)
             .signOfficialApi(timestamp)
             .build()

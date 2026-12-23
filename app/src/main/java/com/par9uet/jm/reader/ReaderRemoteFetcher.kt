@@ -24,6 +24,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.network.DeviceWebViewUserAgent
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -373,7 +374,7 @@ internal class ReaderRemoteFetcher(
         .url(url)
         .get()
         .header("Accept", "image/webp,image/*,*/*;q=0.8")
-        .header("X-Requested-With", "com.JMComic3.app")
+        .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
         .build()
 

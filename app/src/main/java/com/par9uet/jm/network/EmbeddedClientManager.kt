@@ -3,6 +3,7 @@ package com.par9uet.jm.network
 
 import com.google.gson.JsonParser
 import com.par9uet.jm.core.network.AuthAttemptOrigin
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.storage.CookieStorage
 import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
@@ -416,7 +417,12 @@ class EmbeddedClientManager(
 
     private val domainProbe = DomainProbe { domain ->
         runCatching {
-            val request = Request.Builder().url("https://$domain/").head().build()
+            val request = Request.Builder()
+                .url("https://$domain/")
+                .head()
+                .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
+                .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
+                .build()
             domainProbeClient.newCall(request).execute().use { true }
         }.getOrDefault(false)
     }
@@ -487,13 +493,18 @@ class EmbeddedClientManager(
                     active = domainManager.domains,
                     loginHost = loginHost,
                 )
-                val request = chain.request()
+                val incoming = chain.request()
+                val sdkTimestamp = incoming.header("tokenparam")?.substringBefore(',')?.takeIf { it.isNotEmpty() }
+                val fixedTimestamp = OfficialApiSignature.processTimestamp
+                val request = incoming
                     .withOfficialDomainServerOrder()
                     .withEmbeddedLoginHost(loginHost, trustedDomains)
                     .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
                     .withEmbeddedSearchDate(trustedDomains)
-                    .withEmbeddedUserAgent(userAgentProvider.userAgent())
-                    .withOfficialApiRequest(trustedDomains)
+                    .withEmbeddedUserAgent(
+                        userAgentProvider.userAgent() ?: DeviceWebViewUserAgent.currentOrChromeFallback(),
+                    )
+                    .withOfficialApiRequest(trustedDomains, fixedTimestamp)
                 val host = request.url.host
                 fun executeAttempt(): Response {
                     val response = try {
@@ -505,7 +516,11 @@ class EmbeddedClientManager(
                         throw error
                     }
                     domainPinning?.onAttempt(host, EmbeddedDomainPinning.outcomeForStatus(response.code))
-                    return response
+                    return if (request.url.isHttps && host in trustedDomains) {
+                        response.reencryptOfficialResponseForSdk(sdkTimestamp, fixedTimestamp)
+                    } else {
+                        response
+                    }
                 }
                 if (apiHostPacer != null && request.url.isHttps && host in trustedDomains) {
                     apiHostPacer.withHostPermit(host, chain.call(), ::executeAttempt)

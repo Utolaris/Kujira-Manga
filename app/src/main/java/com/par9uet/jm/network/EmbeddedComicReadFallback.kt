@@ -1,6 +1,7 @@
 package com.par9uet.jm.network
 
 import com.google.gson.JsonParser
+import com.par9uet.jm.core.network.OfficialApiSignature
 import io.github.jukomu.jmcomic.api.model.JmImage
 import io.github.jukomu.jmcomic.core.constant.JmConstants
 import kotlinx.coroutines.CancellationException
@@ -218,7 +219,7 @@ internal suspend fun fetchComicReadFromHost(
         .addQueryParameter("id", id)
         .apply { if (!language.isNullOrBlank()) addQueryParameter("lang", language) }
         .build()
-    val timestamp = (System.currentTimeMillis() / 1000).toString()
+    val timestamp = OfficialApiSignature.processTimestamp
     val request = Request.Builder()
         .url(url)
         .get()

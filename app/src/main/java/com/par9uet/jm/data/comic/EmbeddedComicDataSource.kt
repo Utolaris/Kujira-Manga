@@ -20,6 +20,7 @@ import com.par9uet.jm.retrofit.model.CommentComicResponse
 import com.par9uet.jm.retrofit.model.CommentListResponse
 import com.par9uet.jm.retrofit.model.HomeSwiperComicListItemResponse
 import com.par9uet.jm.core.network.NetWorkResult
+import com.par9uet.jm.core.network.OfficialApiSignature
 import com.par9uet.jm.retrofit.model.WeekRecommendComicResponse
 import com.par9uet.jm.retrofit.model.WeekResponse
 import com.par9uet.jm.utils.logError
@@ -565,6 +566,7 @@ class EmbeddedComicDataSource(
     private fun buildImageRequest(url: String): Request = Request.Builder()
         .url(url)
         .get()
+        .header(OfficialApiSignature.HEADER_X_REQUESTED_WITH, OfficialApiSignature.REQUESTED_WITH)
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
         .build()
 }
