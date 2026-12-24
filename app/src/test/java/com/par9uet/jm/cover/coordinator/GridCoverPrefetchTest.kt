@@ -1,5 +1,7 @@
-package com.par9uet.jm.ui.components
+package com.par9uet.jm.cover.coordinator
 
+import com.par9uet.jm.cover.bucketCoverDimensionPx
+import com.par9uet.jm.data.models.Comic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,15 +30,22 @@ class GridCoverPrefetchTest {
         for (size in 1..1200) assertTrue(bucketCoverDimensionPx(size) >= size)
     }
 
+    @Test fun coverWindowSkipsUnloadedRowsAndCoalescesSeries() {
+        val chapter = Comic.create(1, "part 1", emptyList()).copy(seriesId = "20")
+        val items = listOf(null, chapter, null, chapter.copy(id = 2), chapter.copy(id = 3, seriesId = "0"))
+        assertEquals(CoverPrefetchWindow(144, listOf(20, 3)), coverPrefetchWindow(0, 144, 6, false, items))
+        assertEquals(null, coverPrefetchWindow(-1, 144, 6, false, items))
+    }
+
     @Test fun gestureCancelsWorkAndSameSizeReplacementUsesNewIds() = runTest {
         val windows = MutableStateFlow<CoverPrefetchWindow?>(CoverPrefetchWindow(144, listOf(1, 2)))
         val started = mutableListOf<Int>()
         val cancelled = mutableListOf<Int>()
         backgroundScope.launch {
-            windows.warmGridCovers { id, _ ->
+            GridCoverPrefetch { id, _ ->
                 started += id
                 if (id == 1) try { awaitCancellation() } finally { cancelled += id }
-            }
+            }.run(windows)
         }
         advanceTimeBy(181)
         assertEquals(listOf(1), started)

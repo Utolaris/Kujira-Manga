@@ -6,77 +6,11 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.DocumentsContract
-import com.par9uet.jm.cache.*
-import com.par9uet.jm.reader.atom.DeviceLocalChapterFiles
-import com.par9uet.jm.database.model.DownloadComic
-import java.io.File
-
-data class CachedComicInfo(
-    val imageCount: Int,
-    val totalBytes: Long,
-    val imageDir: File?,
-    val zipFile: File?
-)
-
-fun getCachedComicInfo(context: Context, comic: DownloadComic): CachedComicInfo {
-    val imageDir = comic.zipPath.takeUnless(::isDocumentCachePath)?.let(::File)?.takeIf(File::isDirectory)
-    val imageFiles = DeviceLocalChapterFiles(context).images(comic.id, comic)
-    val zipFile = comic.zipPath.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile && it.exists() }
-    val totalBytes = imageFiles.sumOf { cachePathLength(context, it) } + (zipFile?.length() ?: 0L)
-    return CachedComicInfo(
-        imageCount = imageFiles.size,
-        totalBytes = totalBytes,
-        imageDir = imageDir,
-        zipFile = zipFile
-    )
-}
-
-fun exportComicToPdf(
-    context: Context,
-    comic: DownloadComic,
-    treeUri: Uri
-): String {
-    val imageFiles = DeviceLocalChapterFiles(context).images(comic.id, comic)
-    if (imageFiles.isEmpty()) {
-        throw IllegalStateException("未找到可导出的缓存图片")
-    }
-
-    val fileName = safeFileName("${comic.name}_${comic.id}.pdf")
-    return writeImagesToPdf(context, treeUri, fileName, imageFiles)
-}
-
-fun exportComicsToMergedPdf(
-    context: Context,
-    comics: List<DownloadComic>,
-    treeUri: Uri
-): String {
-    val imageFiles = comics.flatMap { comic ->
-        DeviceLocalChapterFiles(context).images(comic.id, comic)
-    }
-    if (imageFiles.isEmpty()) {
-        throw IllegalStateException("未找到可导出的缓存图片")
-    }
-    val groupName = comics.firstOrNull { it.groupName.isNotBlank() }?.groupName
-        ?: comics.firstOrNull()?.name
-        ?: "comic"
-    val fileName = safeFileName("${groupName}_合并_${comics.size}章.pdf")
-    return writeImagesToPdf(context, treeUri, fileName, imageFiles)
-}
-
-fun exportComicsToSeparatePdf(
-    context: Context,
-    comics: List<DownloadComic>,
-    treeUri: Uri
-): List<String> {
-    if (comics.isEmpty()) {
-        throw IllegalStateException("没有可导出的缓存章节")
-    }
-    return comics.map { exportComicToPdf(context, it, treeUri) }
-}
+import com.par9uet.jm.cache.openCacheInputStream
 
 private const val PDF_MAX_BITMAP_DIMENSION = 2000
 
-private fun writeImagesToPdf(
+internal fun writeImagesToPdf(
     context: Context,
     treeUri: Uri,
     fileName: String,
@@ -88,7 +22,7 @@ private fun writeImagesToPdf(
         context.contentResolver,
         parentUri,
         "application/pdf",
-        fileName
+        safeFileName(fileName)
     ) ?: throw IllegalStateException("无法创建 PDF 文件")
 
     var success = false

@@ -2,6 +2,12 @@ package com.par9uet.jm.reader
 
 import kotlinx.coroutines.flow.StateFlow
 
+data class ReaderPrefetchPolicy(
+    val distance: Int,
+    val sourceOnly: Boolean,
+    val parallelism: Int,
+)
+
 internal interface ReaderPagePipeline {
     val networkGeneration: StateFlow<Long>
     suspend fun loadVisiblePage(page: ReaderPage): ReaderDecodedPage
@@ -14,7 +20,6 @@ internal interface ReaderPagePipeline {
         pageVelocity: Float,
         turboMode: Boolean,
     ): ReaderPrefetchPolicy
-    fun warmImageConnections(page: ReaderPage)
     fun cancelPrefetch(pageKey: ReaderPageKey): Boolean
     fun cancelAllPrefetch()
 }

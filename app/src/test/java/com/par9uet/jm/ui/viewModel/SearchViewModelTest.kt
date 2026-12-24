@@ -78,6 +78,25 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun editorSubmitsOneCanonicalQueryAndOnlyRecordsVisibleTerms() = runTest(scheduler) {
+        val vm = buildVm(FakeComicRepository())
+        val initial = vm.editorQuery("cat -dog", listOf("DOG", "mouse"))
+        assertEquals("cat", initial.editableContent)
+        assertEquals(listOf("dog", "mouse"), initial.excludes)
+        assertNull(vm.submitSearch(" -dog ", initial.excludes))
+        assertEquals(0L, vm.searchComicFilterState.value.revision)
+        assertTrue(vm.historySearchState.value.isEmpty())
+
+        val submitted = requireNotNull(vm.submitSearch(" cat +art -DOG -bird", initial.excludes))
+        assertEquals("cat +art", submitted.editableContent)
+        assertEquals(listOf("dog", "mouse", "bird"), submitted.excludes)
+        assertEquals(listOf("cat +art"), vm.historySearchState.value)
+        assertEquals(submitted, vm.editorQuery("old", listOf("stale")))
+        vm.enterSearchResult(submitted.editableContent, submitted.excludes)
+        assertEquals(1L, vm.searchComicFilterState.value.revision)
+    }
+
+    @Test
     fun repeatedSearchRequestsNetworkAndReportsFailuresThenRetries() = runTest(scheduler) {
         val comic = Comic.create(1, "previous result", emptyList())
         var response: NetWorkResult<ComicSearchPage> =

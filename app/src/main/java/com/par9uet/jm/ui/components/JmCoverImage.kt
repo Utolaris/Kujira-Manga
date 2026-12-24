@@ -27,22 +27,18 @@ import coil.size.Dimension
 import coil.size.Precision
 import coil.size.Size
 import coil.size.SizeResolver
-import com.par9uet.jm.BuildConfig
 import com.par9uet.jm.coil.CoverImageHostResolver
 import com.par9uet.jm.coil.CoverWorkGate
 import com.par9uet.jm.coil.CoverWorkGateParameter
 import com.par9uet.jm.coil.jmCoverCacheKey
-import com.par9uet.jm.coil.nextCoverCandidateUrl
-import com.par9uet.jm.image.ImageHostFailureKind
-import com.par9uet.jm.image.classifyImageHostFailure
-import com.par9uet.jm.image.normalizeJmImageHost
-import com.par9uet.jm.utils.log
+import com.par9uet.jm.cover.bucketCoverDimensionPx
+import com.par9uet.jm.cover.coordinator.ImageCandidates
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import org.koin.compose.getKoin
 
-/** Coil-backed JM cover with one-at-a-time CDN fallback and one logical cache identity. */
+/** Coil-backed JM cover with the selected image source and one logical cache identity. */
 @Composable
 internal fun JmCoverImage(
     comicId: Int,
@@ -68,13 +64,10 @@ internal fun JmCoverImage(
     } else {
         activeResolver.networkGeneration.collectAsState().value
     }
-    val candidateUrls = remember(comicId, remoteHost, networkGeneration, activeResolver) {
-        activeResolver.coverUrls(comicId, remoteHost)
+    var candidates by remember(comicId, remoteHost, networkGeneration, activeResolver) {
+        mutableStateOf(ImageCandidates.cover(activeResolver, comicId))
     }
-    var attemptedUrls by remember(comicId, remoteHost, networkGeneration) {
-        mutableStateOf(emptySet<String>())
-    }
-    val candidateUrl = nextCoverCandidateUrl(candidateUrls, attemptedUrls)
+    val candidateUrl = candidates.url
     val cacheKey = remember(comicId) { jmCoverCacheKey(comicId) }
     val displayGate = remember(comicId, candidateUrl) { CoverImageDisplayGate() }
     var requestFinished by remember(comicId, candidateUrl) { mutableStateOf(false) }
@@ -121,11 +114,7 @@ internal fun JmCoverImage(
                     requestFinished = true
                     val loadedUrl = candidateUrl
                     if (loadedUrl != null) {
-                        if (state.result.dataSource == DataSource.NETWORK) {
-                            // Coil 全量加载耗时（排队/下载/解码/渲染）不是 TTFB，
-                            // 只标记主机健康，不写入 Reader 排序使用的延迟 EWMA。
-                            activeResolver.recordHealthy(loadedUrl)
-                        }
+                        candidates.loaded(loadedUrl, state.result.dataSource)
                         if ((!workGate.isReady && !state.result.dataSource.isMemorySource()) ||
                             shouldDeferCoverResult(scrollingState.value, state.result.dataSource)
                         ) {
@@ -138,39 +127,11 @@ internal fun JmCoverImage(
                                 animate = shouldAnimateCoverResult(scrollingState.value, state.result.dataSource),
                             )
                         }
-                        if (BuildConfig.DEBUG) {
-                            log(
-                                "CoverImage",
-                                "JM$comicId loaded from ${normalizeJmImageHost(loadedUrl)} " +
-                                    "(${state.result.dataSource})",
-                            )
-                        }
                     }
                 }
                 is AsyncImagePainter.State.Error -> {
                     requestFinished = true
-                    val failedUrl = candidateUrl
-                    if (failedUrl != null) {
-                        val failureKind = classifyImageHostFailure(state.result.throwable)
-                        // 只有主机/网络级失败才全局冷却 CDN；资源级失败仅回退到下一个候选
-                        if (failureKind == ImageHostFailureKind.HOST_FAILURE) {
-                            activeResolver.recordHostFailure(failedUrl)
-                        }
-                        if (failureKind != ImageHostFailureKind.CANCELLED) {
-                            val updatedAttempts = attemptedUrls + failedUrl
-                            val nextUrl = nextCoverCandidateUrl(candidateUrls, updatedAttempts)
-                            if (BuildConfig.DEBUG) {
-                                log(
-                                    "CoverImage",
-                                    "JM$comicId host ${normalizeJmImageHost(failedUrl)} failed: " +
-                                        "${state.result.throwable::class.java.simpleName}($failureKind); " +
-                                        "fallbackHost=${nextUrl?.let(::normalizeJmImageHost)}; " +
-                                        "attempts=${updatedAttempts.size}",
-                                )
-                            }
-                            attemptedUrls = updatedAttempts
-                        }
-                    }
+                    candidates = candidates.failed(candidateUrl, state.result.throwable)
                 }
                 else -> { requestFinished = false }
             }
@@ -259,17 +220,6 @@ private fun Constraints.toCoilSizeOrNull(): Size? {
     }
     return Size(width, height)
 }
-
-/** 向上对齐到离散尺寸桶，避免不同页面间距差几像素导致解码规格抖动或缓存难复用。 */
-internal fun bucketCoverDimensionPx(px: Int): Int {
-    if (px <= 0) return px
-    for (bucket in COVER_DIMENSION_BUCKETS) {
-        if (px <= bucket) return bucket
-    }
-    return px
-}
-
-private val COVER_DIMENSION_BUCKETS = intArrayOf(96, 120, 144, 180, 192, 240, 320, 480, 640, 960)
 
 internal data class CompletedCover(val painter: Painter, val dataSource: DataSource)
 

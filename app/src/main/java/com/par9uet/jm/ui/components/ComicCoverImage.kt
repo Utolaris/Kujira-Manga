@@ -30,9 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.getKoin
 
-internal val Comic.coverComicId: Int
-    get() = seriesId.toIntOrNull()?.takeIf { it > 0 } ?: id
-
 /**
  * 封面图。长按 JM 标签触发 [onShowDetail]；调用方须在 GlassCaptureHost overlay 内
  * 自己渲染详情 GlassModal——组件不能自开弹窗，否则 registry 为 null 且 scrim 无法全屏。

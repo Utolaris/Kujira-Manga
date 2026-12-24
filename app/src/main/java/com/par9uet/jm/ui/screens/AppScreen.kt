@@ -121,6 +121,7 @@ fun AppScreen(
                 composable(route = "appLockSetting") { AppLockSettingScreen() }
                 composable(route = "colorPalette") { ColorPaletteScreen() }
                 composable(route = "blockedTags") { BlockedTagsScreen() }
+                composable(route = "officialTags") { OfficialTagsScreen() }
                 composable(route = "commentFilter") { CommentFilterScreen() }
                 composable(route = "checkUpdate") { CheckUpdateScreen() }
                 composable(route = "logViewer") { LogViewerScreen() }

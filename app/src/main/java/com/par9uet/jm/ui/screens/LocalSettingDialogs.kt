@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import com.par9uet.jm.ui.components.MotionTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -270,7 +271,7 @@ internal fun AllGridColumnSliderDialog(
 }
 private fun settingTitle(type: SettingType): String {
     return when (type) {
-        is SettingType.Api -> "\u7f51\u7edc\u63a8\u8350\u8282\u70b9"
+        is SettingType.Api -> "API 线路"
         is SettingType.LauncherDisguise -> "\u56fe\u6807\u4f2a\u88c5"
         is SettingType.PrefetchCount -> "\u56fe\u7247\u9884\u52a0\u8f7d"
         is SettingType.ReadMode -> "\u9605\u8bfb\u6a21\u5f0f"
@@ -293,4 +294,24 @@ private fun settingValue(type: SettingType, ui: SettingsUiState): String {
         is SettingType.AllGridColumns -> ""
         is SettingType.AppLanguage -> ui.appLanguage
     }
+}
+
+@Composable
+internal fun ImageSourceDialog(
+    viewModel: com.par9uet.jm.ui.viewModel.ImageSourceViewModel,
+    onDismiss: () -> Unit,
+) {
+    val state by viewModel.state.collectAsState()
+    SelectDialog(
+        visible = true,
+        title = "漫画图源",
+        value = state.selected.toString(),
+        modifier = Modifier.settingsDialogWidth(),
+        selectOptionList = state.sources.map { SelectOption(it.title, it.id.toString()) },
+        onSelect = {
+            viewModel.select(it.toInt())
+            onDismiss()
+        },
+        onDismissRequest = onDismiss,
+    )
 }

@@ -53,7 +53,7 @@ import coil.ImageLoader
 import com.par9uet.jm.download.model.DownloadItemGroup
 import com.par9uet.jm.download.model.DownloadItemStatus
 import com.par9uet.jm.ui.components.LocalCoverImage
-import com.par9uet.jm.utils.shimmer
+import com.par9uet.jm.ui.components.shimmer
 
 @Composable
 private fun GroupCoverImage(

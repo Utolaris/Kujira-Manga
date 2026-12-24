@@ -4,5 +4,5 @@ import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.model.RemoteSetting
 
 interface RemoteSettingRepository {
-    suspend fun getRemoteSetting(): NetWorkResult<RemoteSetting>
+    suspend fun getRemoteSetting(sourceId: Int = 1): NetWorkResult<RemoteSetting>
 }

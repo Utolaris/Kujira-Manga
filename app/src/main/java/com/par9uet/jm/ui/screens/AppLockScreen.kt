@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,35 +53,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.par9uet.jm.data.models.APP_LOCK_TYPE_PASSWORD
 import com.par9uet.jm.data.models.APP_LOCK_TYPE_PATTERN
-import com.par9uet.jm.data.models.APP_LOCK_UNLOCK_MODE_BOTH
-import com.par9uet.jm.data.models.APP_LOCK_UNLOCK_MODE_PASSWORD
-import com.par9uet.jm.data.models.APP_LOCK_UNLOCK_MODE_PATTERN
 import com.par9uet.jm.ui.glass.GlassModal
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 
 
-/**
- * 应用锁全屏遮罩。当应用锁开启且处于锁定状态时，覆盖整个应用界面。
- *
- * 支持 [unlockMode]：
- * - [APP_LOCK_UNLOCK_MODE_PASSWORD]：仅密码解锁
- * - [APP_LOCK_UNLOCK_MODE_PATTERN]：仅图案解锁
- * - [APP_LOCK_UNLOCK_MODE_BOTH]：先密码后图案，两步都成功才解锁
- */
+/** 只渲染当前步骤和输入反馈。解锁顺序与凭据校验由 AppEntryCoordinator 决定。 */
 @Composable
-fun AppLockScreen(
-    unlockMode: String,
-    correctPassword: String,
-    correctPattern: String,
+internal fun AppLockScreen(
+    pattern: Boolean,
     passwordLength: Int,
-    onUnlock: () -> Unit
+    onSubmit: (String) -> Boolean,
 ) {
-    // both 模式下记录是否已通过密码步骤
-    var passwordStepDone by remember { mutableStateOf(false) }
-
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -121,33 +106,13 @@ fun AppLockScreen(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
 
-                val effectiveMode = when {
-                    // both 模式下，密码步骤未完成则先显示密码，否则显示图案
-                    unlockMode == APP_LOCK_UNLOCK_MODE_BOTH && !passwordStepDone -> APP_LOCK_TYPE_PASSWORD
-                    unlockMode == APP_LOCK_UNLOCK_MODE_BOTH && passwordStepDone -> APP_LOCK_TYPE_PATTERN
-                    unlockMode == APP_LOCK_UNLOCK_MODE_PATTERN -> APP_LOCK_TYPE_PATTERN
-                    else -> APP_LOCK_TYPE_PASSWORD
-                }
-
-                if (effectiveMode == APP_LOCK_TYPE_PATTERN) {
-                    PatternLockInput(
-                        title = "请绘制图案",
-                        correctPassword = correctPattern,
-                        onUnlock = onUnlock
-                    )
+                if (pattern) {
+                    PatternLockInput(title = "请绘制图案", onInputComplete = onSubmit)
                 } else {
                     PasswordLockInput(
                         title = "请输入密码",
-                        correctPassword = correctPassword,
                         passwordLength = passwordLength,
-                        onUnlock = {
-                            if (unlockMode == APP_LOCK_UNLOCK_MODE_BOTH) {
-                                // 进入图案步骤
-                                passwordStepDone = true
-                            } else {
-                                onUnlock()
-                            }
-                        }
+                        onInputComplete = onSubmit,
                     )
                 }
             }
@@ -161,10 +126,8 @@ fun AppLockScreen(
 @Composable
 fun PasswordLockInput(
     title: String,
-    correctPassword: String?,
-    onUnlock: () -> Unit,
+    onInputComplete: (String) -> Boolean,
     modifier: Modifier = Modifier,
-    onInputComplete: ((String) -> Unit)? = null,
     passwordLength: Int = 4,
 ) {
     val len = passwordLength.coerceIn(4, 8)
@@ -193,11 +156,8 @@ fun PasswordLockInput(
         digits.add(d)
         if (digits.size == len) {
             val pwd = digits.joinToString("")
-            if (onInputComplete != null) {
-                onInputComplete(pwd)
+            if (onInputComplete(pwd)) {
                 digits.clear()
-            } else if (pwd == correctPassword) {
-                onUnlock()
             } else {
                 isError = true
                 triggerShake()
@@ -340,11 +300,10 @@ private fun DeleteButton(
 @Composable
 fun PatternLockInput(
     title: String,
-    correctPassword: String?,
-    onUnlock: () -> Unit,
+    onInputComplete: (String) -> Boolean,
     modifier: Modifier = Modifier,
-    onInputComplete: ((String) -> Unit)? = null,
 ) {
+    val submit by rememberUpdatedState(onInputComplete)
     val selectedDots = remember { mutableStateListOf<Int>() }
     var currentTouch by remember { mutableStateOf<Offset?>(null) }
     var isError by remember { mutableStateOf(false) }
@@ -383,11 +342,8 @@ fun PatternLockInput(
         val pattern = selectedDots.joinToString("")
         if (pattern.isBlank()) return
         currentTouch = null
-        if (onInputComplete != null) {
-            onInputComplete(pattern)
+        if (submit(pattern)) {
             selectedDots.clear()
-        } else if (pattern == correctPassword) {
-            onUnlock()
         } else {
             isError = true
             triggerShake()
@@ -531,15 +487,27 @@ fun SetAppLockPasswordDialog(
     visible: Boolean = true,
 ) {
     var firstInput by remember { mutableStateOf<String?>(null) }
-    var secondInput by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(visible) {
         if (visible) {
             firstInput = null
-            secondInput = null
             error = null
         }
+    }
+
+    fun accept(value: String): Boolean {
+        if (firstInput == null) {
+            firstInput = value
+            error = null
+        } else if (value == firstInput) {
+            onConfirm(value)
+        } else {
+            error = "两次输入不一致，请重新设置"
+            firstInput = null
+        }
+        // 设置时总是清空输入，错误由弹窗文案提示。
+        return true
     }
 
     val title = if (firstInput == null) {
@@ -576,48 +544,9 @@ fun SetAppLockPasswordDialog(
             }
             Spacer(modifier = Modifier.height(16.dp))
             if (lockType == APP_LOCK_TYPE_PATTERN) {
-                PatternLockInput(
-                    title = "",
-                    correctPassword = null,
-                    onUnlock = {},
-                    onInputComplete = { pattern ->
-                        if (firstInput == null) {
-                            firstInput = pattern
-                            error = null
-                        } else {
-                            secondInput = pattern
-                            if (secondInput == firstInput) {
-                                onConfirm(pattern)
-                            } else {
-                                error = "两次输入不一致，请重新设置"
-                                firstInput = null
-                                secondInput = null
-                            }
-                        }
-                    }
-                )
+                PatternLockInput(title = "", onInputComplete = ::accept)
             } else {
-                PasswordLockInput(
-                    title = "",
-                    correctPassword = null,
-                    onUnlock = {},
-                    passwordLength = passwordLength,
-                    onInputComplete = { pwd ->
-                        if (firstInput == null) {
-                            firstInput = pwd
-                            error = null
-                        } else {
-                            secondInput = pwd
-                            if (secondInput == firstInput) {
-                                onConfirm(pwd)
-                            } else {
-                                error = "两次输入不一致，请重新设置"
-                                firstInput = null
-                                secondInput = null
-                            }
-                        }
-                    }
-                )
+                PasswordLockInput(title = "", passwordLength = passwordLength, onInputComplete = ::accept)
             }
             Spacer(modifier = Modifier.height(16.dp))
             TextButton(onClick = onDismiss) {

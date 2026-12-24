@@ -21,9 +21,9 @@ interface LocalModeExit {
     suspend fun exitLocalModeAfterLogin(accountId: Int, generation: Long)
 }
 
-/** Starts the user-confirmed exit as durable foreground work. */
+/** Bind durable foreground work to the account that confirmed the exit. */
 fun interface LocalModeExitScheduler {
-    fun request(): Boolean
+    fun request(accountId: Int): Boolean
 }
 
 /** 强制收藏夹与远端对齐（丢弃未同步变更，可关闭本地模式）。 */

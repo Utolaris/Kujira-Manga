@@ -199,7 +199,7 @@ interface AppearancePreferences {
     val editor: AppearanceEditor
 }
 
-/** Base URL for the optional Retrofit recommendation service; Embedded API routing is independent. */
+/** One selected API line for public, authenticated and reader requests. */
 interface ApiEndpointPreference {
     val apiEndpoint: StateFlow<String>
 }

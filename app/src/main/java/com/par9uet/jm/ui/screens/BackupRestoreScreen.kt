@@ -58,7 +58,7 @@ import com.par9uet.jm.backup.BACKUP_PROTECTION_NONE
 import com.par9uet.jm.backup.BACKUP_PROTECTION_PASSWORD
 import com.par9uet.jm.backup.BACKUP_PROTECTION_PATTERN
 import com.par9uet.jm.backup.BackupContentOptions
-import com.par9uet.jm.backup.BackupFile
+import com.par9uet.jm.ui.viewModel.RestorePreview
 import com.par9uet.jm.backup.ComicGroupBackup
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
 import com.par9uet.jm.ui.components.CommonScaffold
@@ -134,7 +134,7 @@ internal fun BackupRestoreScreen(
                 onConfirm = viewModel::setPattern,
                 onDismiss = viewModel::cancelBackup,
             )
-            state.restoreBackup?.let { backup ->
+            state.restorePreview?.let { preview ->
                 VerifyPasswordDialog(
                     visible = state.restoreStep == RestoreStep.VerifyPassword,
                     passwordLength = 4,
@@ -148,13 +148,13 @@ internal fun BackupRestoreScreen(
                 )
                 RestoreContentPickerDialog(
                     visible = state.restoreStep == RestoreStep.SelectContent,
-                    backup = backup,
+                    preview = preview,
                     onConfirm = viewModel::selectRestoreContent,
                     onDismiss = viewModel::cancelRestore,
                 )
                 ComicCacheRestoreDialog(
                     visible = state.restoreStep == RestoreStep.SelectComicCache,
-                    groups = state.restoreGroups,
+                    restoreGroups = state.restoreGroups,
                     imgHost = remoteImageHost,
                     onConfirm = viewModel::restoreSelected,
                     onSkip = viewModel::skipComicCache,
@@ -257,17 +257,17 @@ private fun BackupContentPickerDialog(
 @Composable
 private fun RestoreContentPickerDialog(
     visible: Boolean,
-    backup: BackupFile,
+    preview: RestorePreview,
     onConfirm: (BackupContentOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var localSettingOn by remember { mutableStateOf(backup.meta.includeLocalSetting) }
-    var comicCacheOn by remember { mutableStateOf(backup.meta.includeComicCache) }
+    var localSettingOn by remember { mutableStateOf(preview.includeLocalSetting) }
+    var comicCacheOn by remember { mutableStateOf(preview.includeComicCache) }
 
     LaunchedEffect(visible) {
         if (visible) {
-            localSettingOn = backup.meta.includeLocalSetting
-            comicCacheOn = backup.meta.includeComicCache
+            localSettingOn = preview.includeLocalSetting
+            comicCacheOn = preview.includeComicCache
         }
     }
 
@@ -292,7 +292,7 @@ private fun RestoreContentPickerDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                if (backup.meta.includeLocalSetting) {
+                if (preview.includeLocalSetting) {
                     ContentToggleRow(
                         icon = Icons.Rounded.Info,
                         title = "本地设置",
@@ -301,11 +301,11 @@ private fun RestoreContentPickerDialog(
                         onCheckedChange = { localSettingOn = it }
                     )
                 }
-                if (backup.meta.includeComicCache) {
+                if (preview.includeComicCache) {
                     ContentToggleRow(
                         icon = Icons.Rounded.Book,
                         title = "缓存目录",
-                        subtitle = "共 ${backup.meta.comicCacheCount} 部漫画，恢复时可选择具体内容",
+                        subtitle = "共 ${preview.comicCacheCount} 部漫画，恢复时可选择具体内容",
                         checked = comicCacheOn,
                         onCheckedChange = { comicCacheOn = it }
                     )
@@ -532,8 +532,6 @@ private fun VerifyPasswordDialog(
                 Spacer(modifier = Modifier.height(16.dp))
                 PasswordLockInput(
                     title = "",
-                    correctPassword = null,
-                    onUnlock = {},
                     passwordLength = passwordLength,
                     onInputComplete = { pwd ->
                         if (!onVerify(pwd)) {
@@ -541,6 +539,7 @@ private fun VerifyPasswordDialog(
                         } else {
                             errorMessage = null
                         }
+                        true
                     }
                 )
                 Spacer(modifier = Modifier.height(16.dp))
@@ -593,14 +592,13 @@ private fun VerifyPatternDialog(
                 Spacer(modifier = Modifier.height(16.dp))
                 PatternLockInput(
                     title = "",
-                    correctPassword = null,
-                    onUnlock = {},
                     onInputComplete = { pattern ->
                         if (!onVerify(pattern)) {
                             errorMessage = "图案错误，请重试"
                         } else {
                             errorMessage = null
                         }
+                        true
                     }
                 )
                 Spacer(modifier = Modifier.height(16.dp))
@@ -615,16 +613,12 @@ private fun VerifyPatternDialog(
 @Composable
 private fun ComicCacheRestoreDialog(
     visible: Boolean,
-    groups: List<ComicGroupBackup>,
+    restoreGroups: List<ComicGroupBackup>,
     imgHost: String,
-    onConfirm: (List<ComicGroupBackup>) -> Unit,
+    onConfirm: (Set<Int>) -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 备份载荷里同一部漫画可能出现两条（同一 id）。id 是这里唯一的身份——勾选集合也是按 id
-    // 建的，重复 id 会让 `items(key = { it.id })` 抛异常，计数与「全选」也会算错。
-    // 所以先在入口收口，下面一律用 restoreGroups。
-    val restoreGroups = remember(groups) { groups.distinctBy { it.id } }
     // 默认全部勾选
     val selectedIds = remember(restoreGroups) { mutableStateOf(restoreGroups.map { it.id }.toSet()) }
 
@@ -704,10 +698,9 @@ private fun ComicCacheRestoreDialog(
                     Spacer(modifier = Modifier.size(4.dp))
                     TextButton(onClick = onSkip) { Text("跳过缓存恢复") }
                     Spacer(modifier = Modifier.size(4.dp))
-                    TextButton(onClick = {
-                        val selected = restoreGroups.filter { it.id in selectedIds.value }
-                        onConfirm(selected)
-                    }) { Text("恢复", fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = { onConfirm(selectedIds.value) }) {
+                        Text("恢复", fontWeight = FontWeight.Bold)
+                    }
                 }
         }
     }

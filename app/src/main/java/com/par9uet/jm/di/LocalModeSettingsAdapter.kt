@@ -19,5 +19,5 @@ internal class LocalModeSettingsAdapter(
 
     override fun enter() = coordinator.enterLocalMode()
 
-    override fun requestExit(): Boolean = exitScheduler.request()
+    override fun requestExit(): Boolean = coordinator.requestExit(exitScheduler)
 }

@@ -1,28 +1,18 @@
 # Kujira-Manga 工作约定
 
-## 开发与调试
+## 开发与验证
 
-- 开发、发版都用 `canary`；临时分支合入后删除。
-- 搜索使用 `rg`。
-- 真机操作统一使用 `./scripts/android`；新能力加进该 CLI。见 [调试说明](docs/android-cli.md)。
-
-## 构建与验证
-
-- 本机已将 `JAVA_HOME` 配置为 **Eclipse Temurin 21**，执行脚本或 `./gradlew` 时无需再手动写 `JAVA_HOME=...`；SDK 路径放 `local.properties`。
-- 改代码后直接运行 `./run-unit-tests.sh`（内置 `:app:checkArchitecture` 引用与模块环检查，需 Python 3、`:app:testDebugUnitTest` 单元测试，全量模式下同步编译 `:app:compileDebugAndroidTestKotlin`）。
-- 只跑单个测试类或用例时传 `./run-unit-tests.sh --tests "<模式>"`。
-- **只有用户明确要求，才能进行真机测试。** 未验证的部分如实说明。
-- 用户要求真机测试时，用 `./scripts/android test-class <FQCN>`，按 [真机测试说明](docs/instrumented-tests.md) 判定结果。
+- 开发、发版用 `canary`，临时分支合入后删除。搜索用 `rg`。
+- 本机已配 Temurin 21，无需重设 `JAVA_HOME`。SDK 路径写入 `local.properties`。
+- 改代码后运行 `./run-unit-tests.sh`：架构与环检查（Python 3）、JVM 单测，全量另编译 androidTest。单测筛选加 `--tests "<模式>"`。
+- 真机操作和扩展统一走 [`./scripts/android`](docs/android-cli.md)。**仅用户明确要求时**运行 `./scripts/android test-class <FQCN>` 等真机测试，按[测试说明](docs/instrumented-tests.md)判定结果。说明未验证项。
 
 ## 文档
 
-- 专题文档放 `docs/`，新增时登记 [索引](docs/README.md)；根目录保留 `ARCHITECTURE.md`、`CHANGELOG.md`、`README.md`。
-- 文档必须与代码一致；架构或安全变更后核对 `ARCHITECTURE.md`。
-- 已关闭的审计报告、一次性附件及时删除。
+- 根目录保留 README、ARCHITECTURE、CHANGELOG；专题放 `docs/` 并登记[索引](docs/README.md)。文档与代码同步，架构或安全变更须核对 [ARCHITECTURE.md](ARCHITECTURE.md)。及时删除已关闭的审计报告和一次性附件。
 
 ## 发布
 
-- **日常不改 `CHANGELOG.md`，推送前确认它干净。** `canary` 上包含该文件改动的 push 会触发 Release CI；待发布内容先在本地积攒。
-- 确定发版时，再一起更新 `CHANGELOG.md` 和 `version.properties`：推送 `canary` → 等 CI → 核对 APK → 发布 draft 并填写更新内容。见 [发版流程](docs/release-flow.md)。
-- Release 构建前运行 `eval "$(./scripts/android signing-env)"` 获取签名环境。见 [签名说明](docs/release-signing.md)。
-- 密钥库、密码、`*.apk` 不进 Git。
+- **日常不改 `CHANGELOG.md`，推送前确认干净。** 待发说明留在本地；推送到 `canary` 时改动该文件会触发 Release CI。
+- [发版](docs/release-flow.md)时同步更新 `CHANGELOG.md` 和 `version.properties`，推送后等 CI，核对 APK，填写说明并发布草稿。
+- 本地 Release 构建前执行 [签名命令](docs/release-signing.md) `eval "$(./scripts/android signing-env)"`。密钥库、密码和 APK 禁入 Git。

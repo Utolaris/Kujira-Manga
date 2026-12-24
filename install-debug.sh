@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 编译 debug APK 并一键安装到手机 —— 兼容入口。
+# 自动选择最近改动的工作树，增量构建并安装 debug APK。
 #
 # 实现（设备代号、并发安装、失败汇总、JAVA_HOME 守卫、APK 选取）都在 ./scripts/android install-debug，
 # 这里只做转调，避免同一套逻辑维护两份、慢慢漂移。

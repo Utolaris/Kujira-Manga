@@ -65,11 +65,13 @@ class LocalSettingManager(
     override val readMode = _projectingState { it.readMode }
     override val readTapMode = _projectingState { it.readTapMode }
     override val prefetchCount = _projectingState { it.prefetchCount }
+    // A single onboarding commit can enable the lock and leave the welcome screen.
+    // Publish the lock first so a collector can never see an unlocked main screen in between.
+    override val appLock = _projectingState(::toAppLockState)
     override val onboardingCompleted = _projectingState { it.onboardingCompleted }
     override val nsfwWarningDismissed = _projectingState { it.nsfwWarningDismissed }
     override val cacheNotification = _projectingState(::toCacheNotificationSetting)
     override val misc = _projectingState(::toMiscSettingsState)
-    override val appLock = _projectingState(::toAppLockState)
     override val doh = _projectingState(::toDohSettingsState)
 
     override val theme = _projectingState { it.theme }
@@ -101,11 +103,13 @@ class LocalSettingManager(
         ensureLoaded()
     }
 
-    // ---- Simple single-field editors (each maps to exactly one persistence field; compound
-    // business actions live on the atomic mutators so UI never sequences multiple writes). ----
-
-    fun updateOnboardingCompleted(completed: Boolean) =
-        updateSetting { it.copy(onboardingCompleted = completed) }
+    /** Complete setup and activate a configured lock in the same confirmed write. */
+    fun completeOnboarding(enableAppLock: Boolean) = updateSetting {
+        it.copy(
+            onboardingCompleted = true,
+            appLockEnabled = it.appLockEnabled || (enableAppLock && it.hasLockCredential()),
+        )
+    }
 
     fun updateClipboardAutoDetectEnabled(enabled: Boolean) =
         updateSetting { it.copy(clipboardAutoDetectEnabled = enabled) }
@@ -248,14 +252,14 @@ class LocalSettingManager(
                 .filterNot { it.equals(keyword.trim(), ignoreCase = true) })
     }
 
-    fun saveBlockedTagTemplate(index: Int?, name: String, tags: List<String>) {
+    fun saveBlockedTagTemplate(index: Int?, name: String, tags: List<String>): Boolean {
         val normalizedTags = normalizeBlockedTagList(tags)
-        if (normalizedTags.isEmpty()) return
+        if (normalizedTags.isEmpty()) return false
         val template = BlockedTagTemplate(
             name = name.trim().ifBlank { "排除模板" },
             tagList = normalizedTags
         )
-        updateSetting { setting ->
+        return updateSetting { setting ->
             val mutable = setting.blockedTagTemplateList.toMutableList()
             if (index != null && index in mutable.indices) {
                 mutable[index] = template
@@ -453,12 +457,12 @@ class LocalSettingManager(
         )
     }
 
+    private fun LocalSetting.hasLockCredential() =
+        appLockPassword.isNotEmpty() || appLockPattern.isNotEmpty()
+
     override fun setAppLockEnabled(enabled: Boolean) = updateSetting {
         // Without at least one credential there is nothing to unlock with; keep the lock off.
-        it.copy(
-            appLockEnabled = enabled &&
-                (it.appLockPassword.isNotEmpty() || it.appLockPattern.isNotEmpty()),
-        )
+        it.copy(appLockEnabled = enabled && it.hasLockCredential())
     }
 
     override fun disableAndClearAppLock() = updateSetting {
@@ -566,8 +570,9 @@ class LocalSettingManager(
         try {
             when (val restored = persistence.load()) {
                 is LocalSettingLoadResult.Success -> {
-                    _securityLoadBlocked.value = false
                     publish(restored.value)
+                    // A retry can expose the main screen only after the restored lock is published.
+                    _securityLoadBlocked.value = false
                 }
                 is LocalSettingLoadResult.Missing -> {
                     _securityLoadBlocked.value = false

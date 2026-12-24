@@ -66,8 +66,20 @@ class DownloadComicCoordinator(
         block()
     }
 
-    suspend fun hasRunnableDownloads(): Boolean = executionGate.withLock {
-        downloadComicDao.getAll().any { it.isRunnable() }
+    /** Old persisted work targets a chapter. Queue wakeups with no pending rows need no foreground service. */
+    suspend fun runWork(
+        legacyComicId: Int?,
+        batchId: String,
+        batchTotal: Int,
+        runAttemptCount: Int,
+        promoteToForeground: suspend () -> Unit,
+    ): DownloadOutcome {
+        if (legacyComicId == null && executionGate.withLock { downloadComicDao.getAll().none { it.isRunnable() } }) {
+            return DownloadOutcome.SUCCESS
+        }
+        promoteToForeground()
+        return if (legacyComicId == null) downloadPendingQueue()
+        else download(legacyComicId, batchId, batchTotal, runAttemptCount)
     }
 
     /**

@@ -1,12 +1,11 @@
 package com.par9uet.jm.session
+
 import com.par9uet.jm.core.network.withAuthenticationRecovery
 import com.par9uet.jm.core.network.AuthenticatedSessionRequiredException
 import com.par9uet.jm.core.SessionRecoveryException
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.model.CommonUIState
 import com.par9uet.jm.core.model.User
-import com.par9uet.jm.session.CandidateSession
-import com.par9uet.jm.session.UserRepository
 import com.par9uet.jm.core.network.AuthFailure
 import com.par9uet.jm.core.network.AuthAttemptOrigin
 import com.par9uet.jm.core.network.NetWorkResult
@@ -60,6 +59,8 @@ class UserManager(
     private val sessionGeneration = AtomicLong(0L)
     private val _sessionState = MutableStateFlow(UserSessionSnapshot(0, 0L))
     val sessionState = _sessionState.asStateFlow()
+    private val _manualLogin = MutableStateFlow<UserSessionSnapshot?>(null)
+    internal val manualLogin = _manualLogin.asStateFlow()
 
     /** Serializes automatic session recovery so a burst of expired requests performs ONE login. */
     private val sessionRecoveryLock = Mutex()
@@ -301,7 +302,7 @@ class UserManager(
                     temporarySessionFailure(result.cause).copy(code = result.code)
                 }
                 is NetWorkResult.Success -> {
-                    if (result.data.loginResponse.uid != snapshot.user.id) {
+                    if (result.data.profile.id != snapshot.user.id) {
                         temporarySessionFailure(IllegalStateException("恢复的登录账号不一致"))
                     } else if (!commitVerifiedCandidate(result.data, password = snapshot.user.password)) {
                         temporarySessionFailure(IllegalStateException("登录会话写入失败"))
@@ -318,7 +319,7 @@ class UserManager(
     }
 
     /** Performs a user-requested login without discarding the previous local identity on error. */
-    suspend fun login(username: String, password: String): NetWorkResult<CandidateSession> {
+    suspend fun login(username: String, password: String, manual: Boolean = true): NetWorkResult<UserSessionSnapshot> {
         cancelBackgroundJob()
         val generation = beginManualLogin()
         log("Login", "login begin generation=$generation")
@@ -327,12 +328,13 @@ class UserManager(
             generation = generation,
             password = password,
             result = result,
+            manual = manual,
         )
         when (committed) {
             is NetWorkResult.Error ->
                 logError("Login", "login failed generation=$generation: ${committed.message} code=${committed.code}")
             is NetWorkResult.Success ->
-                log("Login", "login committed uid=${committed.data.loginResponse.uid} generation=$generation")
+                log("Login", "login committed uid=${committed.data.accountId} generation=$generation")
         }
         return committed
     }
@@ -437,10 +439,12 @@ class UserManager(
         toastManager: ToastManager,
         alreadySignedToday: (accountId: Int, todayKey: String) -> Boolean = { _, _ -> false },
         onSignedToday: (accountId: Int, todayKey: String) -> Unit = { _, _ -> },
+        expectedSession: UserSessionSnapshot? = null,
         todayDate: () -> java.time.LocalDate = { java.time.LocalDate.now() },
     ) = runInBackground {
         if (!enabled) return@runInBackground
         val snapshot = loginMutex.withLock {
+            if (expectedSession != null && currentSessionSnapshot() != expectedSession) return@withLock null
             if (_userState.value.isLoading) return@withLock null
             _userState.value.data
                 ?.takeIf { it.id > 0 }
@@ -453,12 +457,15 @@ class UserManager(
         if (alreadySignedToday(snapshot.user.id, todayKey)) return@runInBackground
 
         val signData = when (val result = userRepository.getSignData(snapshot.user.id)) {
-            is NetWorkResult.Error -> return@runInBackground
+            is NetWorkResult.Error -> {
+                log("自动签到", "读取签到状态失败：" + result.message)
+                return@runInBackground
+            }
             is NetWorkResult.Success -> result.data
         }
         coroutineContext.ensureActive()
         if (!isCurrentSession(snapshot)) return@runInBackground
-        if (signData.dateMap[today.dayOfMonth]?.isSign == true) {
+        if (signData.signedOn(today.dayOfMonth)) {
             onSignedToday(snapshot.user.id, todayKey)
             return@runInBackground
         }
@@ -525,7 +532,7 @@ class UserManager(
             logError(LoginSessionGate.TAG, "commitVerifiedCandidate gate: ${gateError.message}")
             return false
         }
-        val identity = candidate.loginResponse.toUser(password = password)
+        val identity = candidate.profile.withPassword(password)
         if (!userRepository.activateVerifiedSession(candidate, identity)) {
             logError(LoginSessionGate.TAG, "commitVerifiedCandidate activate failed; retaining identity")
             return false
@@ -534,8 +541,8 @@ class UserManager(
         publishUserWhileLocked(identity)
         log(
             LoginSessionGate.TAG,
-            "commitVerifiedCandidate OK uid=${candidate.loginResponse.uid} " +
-                "username=${candidate.loginResponse.username}",
+            "commitVerifiedCandidate OK uid=${candidate.profile.id} " +
+                "username=${candidate.profile.username}",
         )
         return true
     }
@@ -544,21 +551,29 @@ class UserManager(
         generation: Long,
         password: String,
         result: NetWorkResult<CandidateSession>,
-    ): NetWorkResult<CandidateSession> {
+        manual: Boolean,
+    ): NetWorkResult<UserSessionSnapshot> {
         coroutineContext.ensureActive()
         return withSessionTransition {
-            if (sessionGeneration.get() != generation) return@withSessionTransition result
+            if (sessionGeneration.get() != generation) {
+                return@withSessionTransition NetWorkResult.Error(
+                    "登录账号或会话已变化，请重试",
+                    authFailure = AuthFailure.Cancelled,
+                )
+            }
             when (result) {
                 is NetWorkResult.Error -> {
                     _userState.update {
                         it.copy(
                             isError = true,
                             errorMsg = result.message,
+                            isLoading = false,
                         )
                     }
+                    result
                 }
 
-                is NetWorkResult.Success<CandidateSession> -> {
+                is NetWorkResult.Success -> {
                     if (!commitVerifiedCandidate(result.data, password = password)) {
                         val failed = NetWorkResult.Error(
                             "登录会话写入失败，请重新登录",
@@ -570,10 +585,12 @@ class UserManager(
                         return@withSessionTransition failed
                     }
                     sessionReadinessHolder.set(SessionReadiness.Authenticated)
+                    _userState.update { it.copy(isLoading = false) }
+                    val session = currentSessionSnapshot()
+                    if (manual) _manualLogin.value = session
+                    NetWorkResult.Success(session)
                 }
             }
-            _userState.update { it.copy(isLoading = false) }
-            result
         }
     }
 
@@ -675,8 +692,3 @@ private fun isConfirmedAlreadySignedInMessage(message: String): Boolean {
         message.contains("已经签到") ||
         message.contains("已經簽到")
 }
-
-data class UserSessionSnapshot(
-    val accountId: Int,
-    val generation: Long,
-)

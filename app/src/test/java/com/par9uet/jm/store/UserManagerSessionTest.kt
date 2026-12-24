@@ -13,7 +13,6 @@ import com.par9uet.jm.session.CandidateSession
 import com.par9uet.jm.session.UserRepository
 import com.par9uet.jm.core.network.AuthAttemptOrigin
 import com.par9uet.jm.core.network.AuthFailure
-import com.par9uet.jm.retrofit.model.LoginResponse
 import com.par9uet.jm.core.model.SignInData
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.NetworkErrorKind
@@ -107,7 +106,7 @@ class UserManagerSessionTest {
         val cookies = FakeCookieStorage()
         val repository = GateUserRepository(cookies)
         repository.loginHandler = { _, _ -> NetWorkResult.Success(CandidateSession(
-            loginResponse(2, "accountB"), listOf(avsCookie("B")),
+            user(2, "accountB").profile(), listOf(avsCookie("B")),
         )) }
         val readiness = SessionReadinessHolder()
         val manager = manager(FakeUserStorage(user(1, "accountA")), cookies, repository, readiness)
@@ -126,7 +125,7 @@ class UserManagerSessionTest {
         val cookies = FakeCookieStorage(listOf(avsCookie("expired")))
         val repository = GateUserRepository(cookies)
         repository.completeVerify(NetWorkResult.Success(CandidateSession(
-            loginResponse(1, "accountA"), listOf(avsCookie("renewed")),
+            user(1, "accountA").profile(), listOf(avsCookie("renewed")),
         )))
         val readiness = SessionReadinessHolder()
         val manager = manager(FakeUserStorage(user(1, "accountA")), cookies, repository, readiness)
@@ -188,7 +187,7 @@ class UserManagerSessionTest {
         val repository = GateUserRepository(cookies)
         repository.completeVerify(
             NetWorkResult.Success(
-                CandidateSession(loginResponse(1, "accountA"), listOf(avsCookie("renewed"))),
+                CandidateSession(user(1, "accountA").profile(), listOf(avsCookie("renewed"))),
             ),
         )
         val readiness = SessionReadinessHolder()
@@ -216,7 +215,7 @@ class UserManagerSessionTest {
             val cookies = FakeCookieStorage(listOf(avsCookie("expired")))
             val repository = GateUserRepository(cookies)
             repository.loginHandler = { _, _ -> NetWorkResult.Success(CandidateSession(
-                loginResponse(2, "accountB"), listOf(avsCookie("B")),
+                user(2, "accountB").profile(), listOf(avsCookie("B")),
             )) }
             val readiness = SessionReadinessHolder()
             val manager = manager(FakeUserStorage(user(1, "accountA")), cookies, repository, readiness)
@@ -230,13 +229,13 @@ class UserManagerSessionTest {
             repository.verifyStarted.await()
             if (logout) manager.clearUser() else manager.login("accountB", "pwd")
             repository.completeVerify(NetWorkResult.Success(CandidateSession(
-                loginResponse(1, "accountA"), listOf(avsCookie("renewed")),
+                user(1, "accountA").profile(), listOf(avsCookie("renewed")),
             )))
             try { request.await(); error("Expected stale request cancellation") }
             catch (_: CancellationException) { }
             assertEquals(1, calls)
             assertEquals(if (logout) 0 else 2, manager.currentSessionSnapshot().accountId)
-            assertFalse(repository.activated.any { it.loginResponse.uid == 1 })
+            assertFalse(repository.activated.any { it.profile.id == 1 })
         }
     }
 
@@ -245,7 +244,7 @@ class UserManagerSessionTest {
         val cookies = FakeCookieStorage(listOf(avsCookie("expired")))
         val repository = GateUserRepository(cookies)
         repository.completeVerify(NetWorkResult.Success(CandidateSession(
-            loginResponse(1, "accountA"), listOf(avsCookie("renewed")),
+            user(1, "accountA").profile(), listOf(avsCookie("renewed")),
         )))
         val readiness = SessionReadinessHolder()
         val manager = manager(FakeUserStorage(user(1, "accountA")), cookies, repository, readiness)
@@ -285,7 +284,7 @@ class UserManagerSessionTest {
         repository.verifyStarted.await()
         manager.clearUser()
         repository.completeVerify(NetWorkResult.Success(CandidateSession(
-            loginResponse(1, "accountA"), listOf(avsCookie("renewed")),
+            user(1, "accountA").profile(), listOf(avsCookie("renewed")),
         )))
         assertNull(recovery.await())
         assertTrue(repository.activated.isEmpty())
@@ -300,7 +299,7 @@ class UserManagerSessionTest {
                 // 恢复出来的是另一个账号：拒绝提升，身份保留。
                 Triple(
                     NetWorkResult.Success(
-                        CandidateSession(loginResponse(2, "accountB"), listOf(avsCookie("B"))),
+                        CandidateSession(user(2, "accountB").profile(), listOf(avsCookie("B"))),
                     ),
                     NetworkErrorKind.Network,
                     false,
@@ -368,7 +367,7 @@ class UserManagerSessionTest {
         val repository = GateUserRepository(cookies)
         repository.completeVerify(NetWorkResult.Error("busy", authFailure = AuthFailure.TemporaryFailure))
         repository.loginHandler = { _, _ -> NetWorkResult.Success(
-            CandidateSession(loginResponse(1, "accountA"), listOf(avsCookie("manual"))),
+            CandidateSession(user(1, "accountA").profile(), listOf(avsCookie("manual"))),
         ) }
         val readiness = SessionReadinessHolder()
         var clock = 0L
@@ -404,7 +403,7 @@ class UserManagerSessionTest {
         val cookies = FakeCookieStorage(listOf(avsCookie("old")))
         val repository = GateUserRepository(cookies)
         repository.completeVerify(NetWorkResult.Success(
-            CandidateSession(loginResponse(1, "accountA"), listOf(avsCookie("new"))),
+            CandidateSession(user(1, "accountA").profile(), listOf(avsCookie("new"))),
         ))
         val readiness = SessionReadinessHolder()
         var clock = 0L
@@ -448,7 +447,7 @@ class UserManagerSessionTest {
         repository.verifyStarted.await()
         repository.completeVerify(
             NetWorkResult.Success(
-                CandidateSession(loginResponse(1, "accountA"), listOf(avsCookie("renewed"))),
+                CandidateSession(user(1, "accountA").profile(), listOf(avsCookie("renewed"))),
             ),
         )
 
@@ -485,7 +484,7 @@ class UserManagerSessionTest {
         val cookies = FakeCookieStorage(listOf(avsCookie("expired")))
         val repository = GateUserRepository(cookies)
         repository.completeVerify(NetWorkResult.Success(CandidateSession(
-            loginResponse(1, "accountA"), listOf(avsCookie("renewed")),
+            user(1, "accountA").profile(), listOf(avsCookie("renewed")),
         )))
         val manager = manager(FakeUserStorage(user(1, "accountA")), cookies, repository)
         val snapshot = manager.currentSessionSnapshot()
@@ -731,21 +730,6 @@ class UserManagerSessionTest {
         jCoin = 0,
     )
 
-    private fun loginResponse(id: Int, name: String): LoginResponse = LoginResponse(
-        uid = id,
-        username = name,
-        email = "",
-        photo = "",
-        coin = "0",
-        album_favorites = 0,
-        level_name = "M",
-        level = 1,
-        nextLevelExp = 100,
-        exp = 0,
-        expPercent = 0.0,
-        album_favorites_max = 100,
-    )
-
     private fun avsCookie(value: String = "session-1"): Cookie = Cookie.Builder()
         .name("AVS")
         .value(value)
@@ -768,7 +752,7 @@ class UserManagerSessionTest {
         repository.loginHandler = { _, _ ->
             NetWorkResult.Success(
                 CandidateSession(
-                    loginResponse = loginResponse(2, "accountB"),
+                    profile = user(2, "accountB").profile(),
                     embeddedCookies = listOf(avsCookie("session-B")),
                 )
             )
@@ -939,7 +923,7 @@ class UserManagerSessionTest {
         repository.completeVerify(
             NetWorkResult.Success(
                 CandidateSession(
-                    loginResponse = loginResponse(1, "accountA"),
+                    profile = user(1, "accountA").profile(),
                     embeddedCookies = listOf(avsCookie("session-A")),
                 )
             )
@@ -1139,16 +1123,38 @@ class UserManagerSessionTest {
         candidateResult.complete(
             NetWorkResult.Success(
                 CandidateSession(
-                    loginResponse = loginResponse(2, "accountB"),
+                    profile = user(2, "accountB").profile(),
                     embeddedCookies = listOf(avsCookie("session-B")),
                 )
             )
         )
 
-        assertTrue(loginJob.await() is NetWorkResult.Success)
-        assertEquals(2, manager.userState.value.data?.id)
+        val committed = loginJob.await()
+        assertEquals(NetWorkResult.Success(manager.currentSessionSnapshot()), committed)
+        assertEquals(user(2, "accountB", "pwdB"), manager.userState.value.data)
         assertEquals("session-B", cookieStorage.get().single().value)
         assertEquals(1, repository.activated.size)
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun lateCandidateCannotReportLoginSuccessAfterLogout() = runTest {
+        val storage = FakeCookieStorage(listOf(avsCookie("session-A")))
+        val repository = GateUserRepository(storage)
+        val finish = CompletableDeferred<Unit>()
+        repository.loginHandler = { _, _ ->
+            finish.await()
+            NetWorkResult.Success(CandidateSession(user(1, "accountA").profile(), listOf(avsCookie())))
+        }
+        val manager = manager(FakeUserStorage(user(1, "accountA")), storage, repository)
+        val login = async { manager.login("accountA", "new") }
+        runCurrent()
+        assertTrue(manager.clearUser())
+        finish.complete(Unit)
+
+        assertTrue(login.await() is NetWorkResult.Error)
+        assertTrue(repository.activated.isEmpty())
+        assertEquals(0, manager.currentSessionSnapshot().accountId)
     }
 
     @Test
@@ -1161,7 +1167,7 @@ class UserManagerSessionTest {
             candidateStarted.complete(Unit)
             NetWorkResult.Success(
                 CandidateSession(
-                    loginResponse = loginResponse(2, "accountB"),
+                    profile = user(2, "accountB").profile(),
                     embeddedCookies = listOf(avsCookie("session-B")),
                 )
             )

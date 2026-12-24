@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import com.par9uet.jm.data.models.BlockedTagTemplate
 import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.viewModel.SettingsViewModel
-import com.par9uet.jm.contentfilter.normalizeBlockedTagList
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -69,22 +68,12 @@ fun BlockedTagsScreen(
     }
 
     fun addDraftTag() {
-        val tag = tagInput.trim()
-        if (tag.isBlank()) return
-        draftTags = normalizeBlockedTagList(draftTags + tag)
+        draftTags = settingsViewModel.addTemplateTag(draftTags, tagInput)
         tagInput = ""
     }
 
     fun saveTemplate() {
-        val tags = normalizeBlockedTagList(draftTags)
-        if (tags.isEmpty()) return
-        val fallbackName = "排除模板 ${templates.size + 1}"
-        settingsViewModel.saveBlockedTagTemplate(
-            index = editingIndex,
-            name = templateName.ifBlank { fallbackName },
-            tags = tags
-        )
-        resetEditor()
+        if (settingsViewModel.saveBlockedTagTemplate(editingIndex, templateName, draftTags)) resetEditor()
     }
 
     CommonScaffold(title = "排除模板") { topContentPadding, bottomContentPadding ->
@@ -187,9 +176,9 @@ fun BlockedTagsScreen(
                             tagInput = ""
                         },
                         onDelete = {
-                            settingsViewModel.removeBlockedTagTemplate(index)
-                            if (editingIndex == index) {
-                                resetEditor()
+                            if (settingsViewModel.removeBlockedTagTemplate(index)) {
+                                if (editingIndex == index) resetEditor()
+                                else editingIndex = editingIndex?.let { if (it > index) it - 1 else it }
                             }
                         }
                     )

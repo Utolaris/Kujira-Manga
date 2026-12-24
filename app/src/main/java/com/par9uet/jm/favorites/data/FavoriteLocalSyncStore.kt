@@ -1,5 +1,6 @@
 package com.par9uet.jm.favorites.data
 
+import com.par9uet.jm.favorites.model.FAVORITE_SCOPE_ALL
 import android.os.SystemClock
 import androidx.room.withTransaction
 import com.par9uet.jm.database.AppDatabase

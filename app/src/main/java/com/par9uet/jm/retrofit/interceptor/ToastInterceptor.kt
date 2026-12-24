@@ -11,7 +11,11 @@ class ToastInterceptor(
         val response = chain.proceed(chain.request())
 
         if (!response.isSuccessful) {
-            toastManager.showAsync("网络错误: ${response.code}")
+            val message = when (response.code) {
+                421, 502, 504 -> "当前 API 线路不可用，可在设置中切换线路"
+                else -> "网络错误: " + response.code
+            }
+            toastManager.showAsync(message)
         }
         return response
     }

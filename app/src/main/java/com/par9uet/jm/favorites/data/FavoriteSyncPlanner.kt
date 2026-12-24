@@ -1,4 +1,6 @@
 package com.par9uet.jm.favorites.data
+
+import com.par9uet.jm.favorites.model.FAVORITE_SCOPE_ALL
 import com.par9uet.jm.database.model.FavoriteComicEntity
 
 internal fun planFavoriteSync(

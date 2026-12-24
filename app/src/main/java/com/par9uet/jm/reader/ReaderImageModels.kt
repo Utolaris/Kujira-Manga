@@ -2,6 +2,7 @@ package com.par9uet.jm.reader
 
 import android.graphics.Bitmap
 import com.par9uet.jm.image.JM_IMAGE_HOSTS
+import com.par9uet.jm.image.isJmImagePathAllowed
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -48,7 +49,7 @@ internal fun readerLogicalSourceIdentity(sourceIdentity: String): String {
     if (
         url.scheme != "https" ||
         url.host !in JM_IMAGE_HOSTS ||
-        !isReaderImageMirrorPathAllowed(url.encodedPath)
+        !isJmImagePathAllowed(url.encodedPath)
     ) return sourceIdentity
     // Query parameters on JM image URLs are cache-busters; the immutable page path is the
     // content identity, while the original URL still retains the query for the network request.

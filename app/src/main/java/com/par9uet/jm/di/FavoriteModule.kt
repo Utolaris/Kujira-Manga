@@ -48,7 +48,7 @@ val favoriteModule = module {
 
     single { com.par9uet.jm.favorites.usecase.LocalFavoriteOperationGate() }
     single<com.par9uet.jm.core.model.LocalModeExitScheduler> {
-        com.par9uet.jm.worker.WorkManagerLocalModeExitScheduler(androidContext(), get())
+        com.par9uet.jm.worker.WorkManagerLocalModeExitScheduler(androidContext())
     }
     worker { com.par9uet.jm.worker.LocalModeExitWorker(get(), get(), get()) }
     single { UncollectFavorites(get(), get(), get(), get(), get(), get()) }

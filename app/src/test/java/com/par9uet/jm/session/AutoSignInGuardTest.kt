@@ -8,7 +8,6 @@ import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.data.models.ActionResult
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.data.models.CommentPage
-import com.par9uet.jm.repository.impl.parseDailyCheckInActionResult
 import com.par9uet.jm.repository.impl.parseDailyCheckInDateMap
 import com.par9uet.jm.storage.ConnectionModeEditor
 import com.par9uet.jm.storage.ConnectionModePreferences
@@ -62,20 +61,6 @@ class AutoSignInGuardTest {
         assertEquals(false, map[2]?.isSign)
         assertEquals(true, map[2]?.hasExtraBonus)
         assertEquals(null, map[3])
-    }
-
-    @Test
-    fun `parseDailyCheckInActionResult detects already signed in both traditional and simplified Chinese`() {
-        val trad = parseDailyCheckInActionResult("""{"msg":"您今天已經簽到過了"}""")
-        assertFalse(trad.isSuccess)
-        assertEquals("您今天已經簽到過了", trad.message)
-
-        val simp = parseDailyCheckInActionResult("""{"msg":"今日已签到过"}""")
-        assertFalse(simp.isSuccess)
-
-        val ok = parseDailyCheckInActionResult("""{"msg":"簽到成功"}""")
-        assertTrue(ok.isSuccess)
-        assertEquals("簽到成功", ok.message)
     }
 
     @Test
@@ -204,32 +189,6 @@ class AutoSignInGuardTest {
         assertEquals("2026-12-01", signedDates[42])
         assertTrue(toasts.isEmpty())
         collectJob.cancel()
-    }
-
-    @Test
-    fun `parseDailyCheckInEnvelope and ActionResult reject missing data, bad ciphertext, and failure body`() {
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            com.par9uet.jm.repository.impl.parseDailyCheckInEnvelope("""{"code":200}""", "1796029070", 200)
-        }
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            com.par9uet.jm.repository.impl.parseDailyCheckInEnvelope(
-                """{"code":200,"data":"not-valid-ciphertext!!!"}""",
-                "1796029070",
-                200,
-            )
-        }
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            parseDailyCheckInActionResult("""{"msg":"签到失败，请稍后重试"}""")
-        }
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            parseDailyCheckInActionResult("""{"status":"fail","msg":""}""")
-        }
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            parseDailyCheckInActionResult("""{"status":"false","coin":null}""")
-        }
-        org.junit.Assert.assertThrows(io.github.jukomu.jmcomic.api.exception.ResponseException::class.java) {
-            parseDailyCheckInActionResult("""{"coin":null,"exp":""}""")
-        }
     }
 
     @Test

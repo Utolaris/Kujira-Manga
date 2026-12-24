@@ -18,7 +18,9 @@ internal class EmbeddedTaskExecutor(
             try {
                 command.run()
             } catch (error: JmComicException) {
-                onFailure(error)
+                if (generateSequence<Throwable>(error) { it.cause }.none { it is SdkSettingsSkipped }) {
+                    onFailure(error)
+                }
             }
         }
     }

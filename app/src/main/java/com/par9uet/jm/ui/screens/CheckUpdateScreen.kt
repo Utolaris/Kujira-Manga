@@ -64,7 +64,7 @@ import com.par9uet.jm.update.AppUpdateDownloadStatus
 import com.par9uet.jm.utils.formatBytes
 import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.glass.GlassModal
-import com.par9uet.jm.utils.MarkdownText
+import com.par9uet.jm.ui.components.MarkdownText
 import kotlin.math.roundToInt
 import com.par9uet.jm.update.GithubRelease
 import com.par9uet.jm.update.UpdateState

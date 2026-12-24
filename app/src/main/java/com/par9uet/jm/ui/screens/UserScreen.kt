@@ -51,9 +51,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.par9uet.jm.R
-import com.par9uet.jm.core.model.User
+import com.par9uet.jm.core.model.UserProfile
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
-import com.par9uet.jm.session.SessionReadiness
+import com.par9uet.jm.ui.viewModel.AccountAccess
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.UserViewModel
 import org.koin.compose.viewmodel.koinActivityViewModel
@@ -151,7 +151,7 @@ private fun DataItem(
 
 @Composable
 private fun UserHeader(
-    user: User,
+    user: UserProfile,
     imgHost: String
 ) {
     val progress = if (user.nextLevelExp > 0) {
@@ -319,20 +319,16 @@ fun UserScreen(
     startContentPadding: Dp = 16.dp,
     endContentPadding: Dp = 16.dp,
 ) {
-    val userState by userViewModel.userState.collectAsState()
-    val authState by userViewModel.authState.collectAsState()
-    val hasCachedIdentity = authState != SessionReadiness.Unauthenticated &&
-        (userState.data?.id ?: 0) > 0
+    val profile by userViewModel.profile.collectAsState()
     val remoteImageHost = LocalRemoteImageHost.current
     val mainNavController = LocalMainNavController.current
 
-    fun checkLoginThenDo(onDo: () -> Unit) {
-        if (!userViewModel.allowLoginFeatureOrToast()) return
-        if (authState == SessionReadiness.Unauthenticated) {
-            mainNavController.navigate("login")
-            return
+    fun openAccountPage(route: String, localHistory: Boolean = false) {
+        when (userViewModel.accountAccess(localHistory)) {
+            AccountAccess.LOGIN -> mainNavController.navigate("login")
+            AccountAccess.BLOCKED -> Unit
+            AccountAccess.OPEN, AccountAccess.WAIT -> mainNavController.navigate(route)
         }
-        onDo()
     }
 
     // 用户页不再整页下拉刷新：与 Column(verticalScroll) 嵌套，在大屏上是崩溃隐患，
@@ -349,8 +345,8 @@ fun UserScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-            val user = userState.data
-            if (hasCachedIdentity && user != null) {
+            val user = profile
+            if (user != null) {
                 UserHeader(
                     user = user,
                     imgHost = remoteImageHost
@@ -371,30 +367,19 @@ fun UserScreen(
                 MenuItem(
                     icon = Icons.Default.History,
                     label = "历史观看",
-                    onClick = {
-                        // 历史观看在本地模式可用（本地列表）；网络模式仍需登录。
-                        if (userViewModel.isLocalMode.value || authState != SessionReadiness.Unauthenticated) {
-                            mainNavController.navigate("userHistoryComic")
-                        } else {
-                            mainNavController.navigate("login")
-                        }
-                    }
+                    onClick = { openAccountPage("userHistoryComic", localHistory = true) }
                 )
                 MenuDivider()
                 MenuItem(
                     icon = Icons.AutoMirrored.Filled.Comment,
                     label = "我的评论",
-                    onClick = {
-                        checkLoginThenDo { mainNavController.navigate("userHistoryComment") }
-                    }
+                    onClick = { openAccountPage("userHistoryComment") }
                 )
                 MenuDivider()
                 MenuItem(
                     icon = Icons.Default.CalendarMonth,
                     label = "签到",
-                    onClick = {
-                        checkLoginThenDo { mainNavController.navigate("sign") }
-                    }
+                    onClick = { openAccountPage("sign") }
                 )
             }
 
@@ -410,7 +395,7 @@ fun UserScreen(
                     label = "标签排除",
                     onClick = { mainNavController.navigate("blockedTags") }
                 )
-                if (hasCachedIdentity) {
+                if (user != null) {
                     MenuDivider()
                     MenuItem(
                         icon = Icons.AutoMirrored.Filled.Logout,

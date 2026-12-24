@@ -12,10 +12,7 @@ import io.github.jukomu.jmcomic.api.model.JmPhotoMeta
 import io.github.jukomu.jmcomic.api.model.JmSearchPage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
@@ -95,55 +92,7 @@ class EmbeddedComicDataSourceContractTest {
     }
 
     @Test
-    fun `resolveComicPicListWithBudget skips alternate when primary succeeds fast`() = runBlocking {
-        val alternateCalls = AtomicInteger()
-        val result = resolveComicPicListWithBudget(
-            hasPreferredAlternate = false,
-            totalBudgetMs = 2_000L,
-            preferredTimeoutMs = 100L,
-            primaryTimeoutMs = 500L,
-            fetchAlternate = { _, _ ->
-                alternateCalls.incrementAndGet()
-                "alt"
-            },
-            fetchPrimary = { "primary" },
-        )
-
-        assertEquals("primary", result)
-        assertEquals(0, alternateCalls.get())
-    }
-
-    @Test
-    fun `resolveComicPicListWithBudget cancels slow primary before alternate starts`() = runBlocking {
-        val primaryCancelled = AtomicBoolean(false)
-        val primaryEntered = CompletableDeferred<Unit>()
-        val result = resolveComicPicListWithBudget(
-            hasPreferredAlternate = false,
-            totalBudgetMs = 2_000L,
-            preferredTimeoutMs = 50L,
-            primaryTimeoutMs = 40L,
-            fetchAlternate = { hosts, _ ->
-                assertTrue(primaryCancelled.get())
-                assertEquals(1, hosts)
-                "alt-win"
-            },
-            fetchPrimary = {
-                primaryEntered.complete(Unit)
-                try {
-                    awaitCancellation()
-                } finally {
-                    primaryCancelled.set(true)
-                }
-            },
-        )
-
-        assertTrue(primaryEntered.isCompleted)
-        assertEquals("alt-win", result)
-        assertTrue(primaryCancelled.get())
-    }
-
-    @Test
-    fun `alternate wins and cancels the primary call while the SDK is still reading its body`() = runBlocking {
+    fun chapterTimeoutCancelsTheSdkCallWhileReadingItsBody() = runBlocking {
         val primaryReading = CompletableDeferred<Unit>()
         val primaryCancelled = CompletableDeferred<Unit>()
         val primaryExited = CompletableDeferred<Unit>()
@@ -183,62 +132,21 @@ class EmbeddedComicDataSourceContractTest {
         val request = Request.Builder().url("https://example.com/chapter").build()
         try {
             val result = withTimeout(5_000L) {
-                resolveComicPicListWithBudget(
-                    hasPreferredAlternate = false,
-                    totalBudgetMs = 20_000L,
-                    preferredTimeoutMs = 50L,
-                    primaryTimeoutMs = 500L,
-                    fetchAlternate = { _, _ ->
-                        primaryReading.await()
-                        "alternate"
-                    },
-                    fetchPrimary = { budgetMs ->
-                        EmbeddedRequestControlScope.execute(budgetMs) {
-                            try {
-                                client.newCall(request).execute().use { it.body.string() }
-                            } finally {
-                                primaryExited.complete(Unit)
-                            }
-                        }
-                    },
-                )
+                EmbeddedRequestControlScope.execute(500L) {
+                    try {
+                        client.newCall(request).execute().use { it.body.string() }
+                    } finally {
+                        primaryExited.complete(Unit)
+                    }
+                }
             }
-            assertEquals("alternate", result)
+            assertTrue(primaryReading.isCompleted)
+            assertEquals(null, result)
             assertTrue(primaryCancelled.isCompleted)
             assertFalse(primaryExited.isCompleted)
         } finally {
             releaseBody.countDown()
         }
         withTimeout(5_000L) { primaryExited.await() }
-    }
-
-    @Test
-    fun `resolveComicPicListWithBudget starts primary after short headstart if preferred alternate stalls`() = runBlocking {
-        val preferredCancelled = AtomicBoolean(false)
-        val result = resolveComicPicListWithBudget(
-            hasPreferredAlternate = true,
-            totalBudgetMs = 2_000L,
-            preferredTimeoutMs = 40L,
-            primaryTimeoutMs = 500L,
-            fetchAlternate = { maxHosts, _ ->
-                if (maxHosts == 1) {
-                    try {
-                        awaitCancellation()
-                    } finally {
-                        preferredCancelled.set(true)
-                    }
-                } else {
-                    "other-alt"
-                }
-            },
-            fetchPrimary = { remaining ->
-                assertTrue(preferredCancelled.get())
-                assertTrue(remaining in 1L..1_990L)
-                "primary-fallback"
-            },
-        )
-
-        assertEquals("primary-fallback", result)
-        assertTrue(preferredCancelled.get())
     }
 }

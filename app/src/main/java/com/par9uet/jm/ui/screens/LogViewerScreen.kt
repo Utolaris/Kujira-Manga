@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,26 +51,26 @@ import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.glass.GlassSurface
 import com.par9uet.jm.ui.glass.GlassSurfaceStyle
 import com.par9uet.jm.core.AppHaptics
-import com.par9uet.jm.utils.LogBuffer
+import com.par9uet.jm.ui.viewModel.LogViewerViewModel
 import com.par9uet.jm.utils.LogEntry
-import com.par9uet.jm.utils.LogExporter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.koin.androidx.compose.koinViewModel
 
 private const val LongPressFlashMillis = 280L
 private const val NewLogHighlightMillis = 1000L
 
 @Composable
-fun LogViewerScreen() {
+internal fun LogViewerScreen(viewModel: LogViewerViewModel = koinViewModel()) {
     val clipboard = LocalClipboard.current
-    val clipboardScope = rememberCoroutineScope()
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val navigationBarInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
-    var logs by remember { mutableStateOf(LogBuffer.getLogs()) }
+    val logs by viewModel.logs.collectAsState()
+    val exporting by viewModel.exporting.collectAsState()
     /** First index that has not been acknowledged at the bottom yet. */
     var seenFrom by remember { mutableIntStateOf(logs.size) }
     var highlightedIndices by remember { mutableStateOf(emptySet<Int>()) }
@@ -101,16 +102,10 @@ fun LogViewerScreen() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(2000)
-            val next = LogBuffer.getLogs()
-            if (next.size < logs.size) {
-                seenFrom = next.size
-                highlightedIndices = emptySet()
-            }
-            // Never force-scroll on new logs; the user stays where they are.
-            logs = next
+    LaunchedEffect(logs.size) {
+        if (logs.size < seenFrom) {
+            seenFrom = logs.size
+            highlightedIndices = emptySet()
         }
     }
 
@@ -133,20 +128,13 @@ fun LogViewerScreen() {
         title = "日志",
         actions = {
             IconButton(
+                enabled = !exporting,
                 onClick = {
-                    val snapshot = LogBuffer.getLogs()
-                    if (snapshot.isEmpty()) {
-                        Toast.makeText(context, "暂无日志可导出", Toast.LENGTH_SHORT).show()
-                        return@IconButton
+                    scope.launch {
+                        val feedback = viewModel.export() ?: return@launch
+                        val duration = if (feedback.short) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                        Toast.makeText(context, feedback.message, duration).show()
                     }
-                    val result = runCatching {
-                        LogExporter.export(context, snapshot)
-                    }
-                    val message = result.fold(
-                        onSuccess = { "已导出：${it.absolutePath}" },
-                        onFailure = { "导出失败：${it.message ?: "未知错误"}" },
-                    )
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 },
             ) {
                 Icon(
@@ -210,7 +198,7 @@ fun LogViewerScreen() {
                     entry = entry,
                     highlighted = index in highlightedIndices,
                     onLongClickCopy = {
-                        clipboardScope.launch {
+                        scope.launch {
                             val copied = runCatching {
                                 clipboard.setClipEntry(
                                     ClipEntry(ClipData.newPlainText("log", entry.formatted)),

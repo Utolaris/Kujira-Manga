@@ -75,8 +75,6 @@ import com.par9uet.jm.ui.glass.rememberGlassAnchoredMenuState
 import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.SearchViewModel
-import com.par9uet.jm.contentfilter.normalizeSearchExcludedTags
-import com.par9uet.jm.contentfilter.parseSearchSyntax
 import com.par9uet.jm.contentfilter.serializeExcludedTags
 import org.koin.compose.viewmodel.koinActivityViewModel
 
@@ -91,19 +89,14 @@ fun ComicSearchScreen(
     val focusRequester = remember { FocusRequester() }
     val pageLifecycleOwner = LocalLifecycleOwner.current
     val searchComicFilterState by searchViewModel.searchComicFilterState.collectAsState()
-    // 从搜索结果页返回时，ViewModel 持有最新搜索参数；首次进入时 ViewModel 为空，回退到 URL 参数
-    val effectiveSearchContent = searchComicFilterState.searchContent.ifBlank { initialSearchContent }
-    val effectiveExcludedTags = searchComicFilterState.excludedTags.ifEmpty { initialExcludedTags }
-    val initialSyntax = remember(effectiveSearchContent) { parseSearchSyntax(effectiveSearchContent) }
-    val editableInitialContent = initialSyntax.editableContent
-    val textFieldState = rememberTextFieldState(initialText = editableInitialContent)
-    var excludedTags by remember(effectiveSearchContent, effectiveExcludedTags) {
-        mutableStateOf(
-            normalizeSearchExcludedTags(
-                initialSyntax.excludes + effectiveExcludedTags
-            )
-        )
+    val initialQuery = remember(
+        searchComicFilterState.searchContent, searchComicFilterState.excludedTags, initialSearchContent, initialExcludedTags,
+    ) {
+        searchViewModel.editorQuery(initialSearchContent, initialExcludedTags)
     }
+    val editableInitialContent = initialQuery.editableContent
+    val textFieldState = rememberTextFieldState(initialText = editableInitialContent)
+    var excludedTags by remember(initialQuery) { mutableStateOf(initialQuery.excludes) }
     val historySearchState by searchViewModel.historySearchState.collectAsState()
     val blockedTagTemplates by searchViewModel.blockedTagTemplates.collectAsState()
     var showSyntaxHelp by remember { mutableStateOf(false) }
@@ -115,24 +108,17 @@ fun ComicSearchScreen(
     }
 
     fun addExcludedTag(tag: String) {
-        excludedTags = normalizeSearchExcludedTags(excludedTags + tag)
+        excludedTags = searchViewModel.mergeExclusions(excludedTags, listOf(tag))
     }
 
     fun applyTemplate(template: BlockedTagTemplate) {
-        excludedTags = normalizeSearchExcludedTags(excludedTags + template.tagList)
+        excludedTags = searchViewModel.mergeExclusions(excludedTags, template.tagList)
     }
 
     fun search(text: String) {
-        val (visibleSearchContent, inlineExcludedTags) = parseSearchSyntax(text)
-        val finalExcludedTags = normalizeSearchExcludedTags(excludedTags + inlineExcludedTags)
-        if (visibleSearchContent.isBlank()) return
-
-        searchViewModel.addHistoryItem(visibleSearchContent)
-        // Hand the query to the ViewModel here, on the user's explicit submit, so the result screen
-        // always issues a real request even when the query repeats the previous one.
-        searchViewModel.submitSearch(visibleSearchContent, finalExcludedTags)
-        val encodedSearchContent = Uri.encode(visibleSearchContent)
-        val encodedExcludedTags = Uri.encode(serializeExcludedTags(finalExcludedTags))
+        val query = searchViewModel.submitSearch(text, excludedTags) ?: return
+        val encodedSearchContent = Uri.encode(query.editableContent)
+        val encodedExcludedTags = Uri.encode(serializeExcludedTags(query.excludes))
         mainNavController.navigate(
             "comicSearchResult/$encodedSearchContent?excludedTags=$encodedExcludedTags"
         )

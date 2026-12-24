@@ -1,27 +1,23 @@
 package com.par9uet.jm.session
+
 import com.par9uet.jm.core.model.SignInData
 import com.par9uet.jm.core.network.AuthAttemptOrigin
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.data.models.ActionResult
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.data.models.CommentPage
-import com.par9uet.jm.retrofit.model.LoginResponse
+import com.par9uet.jm.core.model.UserProfile
 import okhttp3.Cookie
 
 /** Isolated authenticated session that can be promoted after the caller validates its generation. */
 data class CandidateSession(
-    val loginResponse: LoginResponse,
+    val profile: UserProfile,
     val embeddedCookies: List<Cookie> = emptyList(),
     val jwtToken: String? = null,
 )
 
-/**
- * 会话仓库。
- *
- * 对外方法只返回领域类型（`SignInData` / `List<Comic>` / `CommentPage` / `ActionResult`），
- * 登录凭据 `LoginResponse` 只在本包内传递，不进表现层。
- */
-interface UserRepository {
+/** Credential-bearing operations are reserved for the session coordinator. */
+interface UserRepository : UserContentRepository {
     suspend fun login(username: String, password: String): NetWorkResult<CandidateSession>
 
     /**
@@ -49,7 +45,10 @@ interface UserRepository {
 
     /** Clears client-side session state without performing a network logout request. */
     fun clearSession()
+}
 
+/** Authenticated content operations available to presentation coordinators. */
+interface UserContentRepository {
     suspend fun getHistoryComicList(): NetWorkResult<List<Comic>>
     suspend fun deleteHistoryComic(id: Int): NetWorkResult<Unit>
     suspend fun getHistoryCommentList(

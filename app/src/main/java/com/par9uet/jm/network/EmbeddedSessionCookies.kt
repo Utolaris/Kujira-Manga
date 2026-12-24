@@ -36,7 +36,7 @@ internal fun Request.withEmbeddedAuthHeaders(
     }.build()
 
 /**
- * AVS 可能挂在登录站点域名上（如 18comic.vip），而收藏等业务请求打到 SDK 轮换的 API 域名。
+ * AVS 可能挂在登录站点域名上（如 18comic.vip），而收藏等业务请求打到 用户选择的 API 域名。
  * 请求层拦截器只发「按域名过滤后的 Cookie」，若 AVS 必须 `domain in trustedDomains` 才会注入，
  * 登录成功后收藏 API 会 401 Authentication fail。这里对 AVS 在可信 API 域名上做 host-only 重挂。
  */

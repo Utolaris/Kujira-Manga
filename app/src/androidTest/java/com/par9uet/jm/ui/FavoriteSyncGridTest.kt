@@ -107,7 +107,7 @@ class FavoriteSyncGridTest {
             }
         }.build()
         imageLoader = loader
-        val resolver = CoverImageHostResolver(knownHosts = listOf("covers.example"))
+        val resolver = CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "covers.example" }
         compose.setContent {
             val pagingItems = pager.collectAsLazyPagingItems()
             val initialLoadComplete = pagingItems.itemCount >= 20 &&

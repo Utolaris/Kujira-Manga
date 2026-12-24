@@ -20,9 +20,10 @@ class PublicApiSignatureTest {
     @Test
     fun requestAndResponseKeepOneTimestampAndOfficialKeyOrder() {
         val ts = PublicApiSignature.timestamp
+        assertEquals(OfficialApiSignature.processTimestamp, ts)
         val primary = md5("${ts}185Hcomic3PAPP7R")
         assertEquals("$ts,2.1.15", PublicApiSignature.tokenParam)
-        assertEquals(primary, PublicApiSignature.token)
+        assertEquals(md5("${ts}18comicAPP"), PublicApiSignature.token)
         assertEquals(OfficialApiSignature.token(ts), PublicApiSignature.token)
         assertEquals(listOf(primary, md5("${ts}18comicAPPContent")), PublicApiSignature.responseKeys)
     }

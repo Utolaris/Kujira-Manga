@@ -1,5 +1,6 @@
 package com.par9uet.jm.ui.viewModel
 
+import com.par9uet.jm.contentfilter.normalizeBlockedTagList
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.par9uet.jm.data.models.AVAILABLE_APIS
@@ -153,11 +154,22 @@ class SettingsViewModel(
         }
     }
 
-    fun saveBlockedTagTemplate(index: Int?, name: String, tags: List<String>) =
-        localSettingManager.saveBlockedTagTemplate(index, name, tags)
+    fun addTemplateTag(draft: List<String>, tag: String): List<String> =
+        normalizeBlockedTagList(draft + tag)
 
-    fun removeBlockedTagTemplate(index: Int) =
-        localSettingManager.removeBlockedTagTemplate(index)
+    fun saveBlockedTagTemplate(index: Int?, name: String, tags: List<String>): Boolean {
+        if (tags.none { it.isNotBlank() }) return false
+        val title = name.ifBlank { "排除模板 ${blockedTagTemplates.value.size + 1}" }
+        val saved = localSettingManager.saveBlockedTagTemplate(index, title, tags)
+        if (!saved) toastManager.showAsync("排除模板保存失败，请重试")
+        return saved
+    }
+
+    fun removeBlockedTagTemplate(index: Int): Boolean {
+        val removed = localSettingManager.removeBlockedTagTemplate(index)
+        if (!removed) toastManager.showAsync("排除模板删除失败，请重试")
+        return removed
+    }
 
     fun selectColorPreset(presetId: String) =
         appearancePreferences.editor.selectColorPreset(presetId)

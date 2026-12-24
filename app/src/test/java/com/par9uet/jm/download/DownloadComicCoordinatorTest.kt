@@ -126,6 +126,18 @@ class DownloadComicCoordinatorTest {
     }
 
     @Test
+    fun `empty queue avoids foreground promotion while legacy work retains batch and retries`() = runTest {
+        val empty = coordinator.runWork(null, "", 1, 0) { error("no foreground work") }
+        assertEquals(DownloadOutcome.SUCCESS, empty)
+        dao.tasks[1] = task(1)
+        failure = IllegalStateException("network")
+        val legacy = coordinator.runWork(1, "batch", 2, 5) { events += "foreground" }
+        assertEquals(DownloadOutcome.FAILURE, legacy)
+        assertEquals("foreground", events.first())
+        assertTrue("report:false" in events)
+    }
+
+    @Test
     fun `successful flow completes before reporting and progress never regresses`() = runTest {
         dao.tasks[1] = task(1)
         assertEquals(DownloadOutcome.SUCCESS, coordinator.download(1, "batch", 2, 0))

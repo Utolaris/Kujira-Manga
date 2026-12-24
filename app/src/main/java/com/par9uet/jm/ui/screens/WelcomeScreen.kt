@@ -83,12 +83,9 @@ import org.koin.compose.viewmodel.koinViewModel
  *
  * 右上角随时可跳过整个引导。
  */
-private const val DEFAULT_ONBOARDING_PASSWORD_LENGTH = 4
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WelcomeScreen(
-    onComplete: () -> Unit,
     onboardingViewModel: OnboardingViewModel = koinViewModel(),
     userViewModel: UserViewModel = koinActivityViewModel(),
 ) {
@@ -99,10 +96,7 @@ fun WelcomeScreen(
 
     var step by remember { mutableIntStateOf(0) }
 
-    var appLockEnabled by remember { mutableStateOf(appLock.enabled) }
-    var appLockPasswordSet by remember { mutableStateOf(appLock.password.isNotEmpty()) }
-    var appLockPatternSet by remember { mutableStateOf(appLock.pattern.isNotEmpty()) }
-    var appLockUnlockMode by remember { mutableStateOf(appLock.unlockMode) }
+    val lockRequested by onboardingViewModel.lockRequested.collectAsState()
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showPatternDialog by remember { mutableStateOf(false) }
     var loginUsername by remember { mutableStateOf("") }
@@ -114,7 +108,6 @@ fun WelcomeScreen(
 
     fun skipOnboarding() {
         onboardingViewModel.completeOnboarding()
-        onComplete()
     }
 
     Scaffold(
@@ -168,6 +161,7 @@ fun WelcomeScreen(
                         )
                         4 -> StepButtons(
                             primaryText = "下一步",
+                            primaryEnabled = !lockRequested || appLock.hasCredential,
                             onPrimary = { step = 5 },
                             secondaryText = "跳过",
                             onSecondary = { step = 5 }
@@ -236,49 +230,12 @@ fun WelcomeScreen(
                         }
                     )
                     4 -> AppLockStepContent(
-                        enabled = appLockEnabled,
-                        passwordSet = appLockPasswordSet,
-                        patternSet = appLockPatternSet,
-                        unlockMode = appLockUnlockMode,
-                        onToggle = { enabled ->
-                            val result = onboardingViewModel.toggleAppLockFromOnboarding(
-                                requested = enabled,
-                                alreadyEnabled = appLock.enabled,
-                                passwordSet = appLockPasswordSet,
-                                patternSet = appLockPatternSet,
-                            )
-                            if (result != null) {
-                                appLockEnabled = result.enabled
-                                appLockPasswordSet = result.passwordSet
-                                appLockPatternSet = result.patternSet
-                            }
-                        },
-                        onPasswordSet = { pwd ->
-                            val result = onboardingViewModel.setOnboardingPassword(
-                                password = pwd,
-                                passwordLength = DEFAULT_ONBOARDING_PASSWORD_LENGTH,
-                                patternSet = appLockPatternSet,
-                            )
-                            if (result.ok) {
-                                appLockPasswordSet = true
-                                if (!appLockPatternSet) appLockUnlockMode = APP_LOCK_UNLOCK_MODE_PASSWORD
-                            }
-                        },
-                        onPatternSet = { pattern ->
-                            val result = onboardingViewModel.setOnboardingPattern(
-                                pattern = pattern,
-                                passwordSet = appLockPasswordSet,
-                            )
-                            if (result.ok) {
-                                appLockPatternSet = true
-                                if (!appLockPasswordSet) appLockUnlockMode = APP_LOCK_UNLOCK_MODE_PATTERN
-                            }
-                        },
-                        onUnlockModeSet = { mode ->
-                            if (onboardingViewModel.selectOnboardingUnlockMode(mode)) {
-                                appLockUnlockMode = mode
-                            }
-                        },
+                        enabled = lockRequested,
+                        passwordSet = appLock.hasPassword,
+                        patternSet = appLock.hasPattern,
+                        unlockMode = appLock.unlockMode,
+                        onToggle = onboardingViewModel::requestAppLock,
+                        onUnlockModeSet = onboardingViewModel::selectOnboardingUnlockMode,
                         onShowPasswordDialog = { showPasswordDialog = true },
                         onShowPatternDialog = { showPatternDialog = true }
                     )
@@ -306,16 +263,7 @@ fun WelcomeScreen(
         SetAppLockPasswordDialog(
             lockType = APP_LOCK_TYPE_PASSWORD,
             onConfirm = { pwd ->
-                val result = onboardingViewModel.setOnboardingPassword(
-                    password = pwd,
-                    passwordLength = DEFAULT_ONBOARDING_PASSWORD_LENGTH,
-                    patternSet = appLockPatternSet,
-                )
-                if (result.ok) {
-                    appLockPasswordSet = true
-                    showPasswordDialog = false
-                    if (!appLockPatternSet) appLockUnlockMode = APP_LOCK_UNLOCK_MODE_PASSWORD
-                }
+                if (onboardingViewModel.setOnboardingPassword(pwd)) showPasswordDialog = false
             },
             onDismiss = { showPasswordDialog = false }
         )
@@ -324,15 +272,7 @@ fun WelcomeScreen(
         SetAppLockPasswordDialog(
             lockType = APP_LOCK_TYPE_PATTERN,
             onConfirm = { pattern ->
-                val result = onboardingViewModel.setOnboardingPattern(
-                    pattern = pattern,
-                    passwordSet = appLockPasswordSet,
-                )
-                if (result.ok) {
-                    appLockPatternSet = true
-                    showPatternDialog = false
-                    if (!appLockPasswordSet) appLockUnlockMode = APP_LOCK_UNLOCK_MODE_PATTERN
-                }
+                if (onboardingViewModel.setOnboardingPattern(pattern)) showPatternDialog = false
             },
             onDismiss = { showPatternDialog = false }
         )
@@ -455,7 +395,7 @@ private fun DataSourceStepContent() {
     StepHeader(
         icon = Icons.Rounded.Storage,
         title = "数据源说明",
-        description = "本应用固定使用混合 API，基础内容和个性化推荐会按功能自动选择合适的接口。\n\n你可以在设置中修改数据源地址；图片线路由智能路由自动处理，无需手动选择。"
+        description = "首页、搜索、阅读和账号操作共用一条 API 线路。\n\n如遇加载缓慢，可在设置中手动切换 API 线路。若只有图片加载慢，请单独切换漫画图源。"
     )
 }
 
@@ -483,8 +423,6 @@ private fun AppLockStepContent(
     patternSet: Boolean,
     unlockMode: String,
     onToggle: (Boolean) -> Unit,
-    onPasswordSet: (String) -> Unit,
-    onPatternSet: (String) -> Unit,
     onUnlockModeSet: (String) -> Unit,
     onShowPasswordDialog: () -> Unit,
     onShowPatternDialog: () -> Unit,
@@ -492,7 +430,7 @@ private fun AppLockStepContent(
     StepWithControlLayout(
         icon = Icons.Rounded.Lock,
         title = "应用锁（可选）",
-        description = "为应用增加一层保护，从后台返回时需要解锁。可设置数字密码和/或图案锁，并选择解锁方式。"
+        description = "设置数字密码或图案，完成引导后启用。从后台返回时需要解锁。"
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

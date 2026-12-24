@@ -4,13 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.session.SessionReadiness
-import com.par9uet.jm.session.UserManager
 import com.par9uet.jm.storage.AppSecurityEditor
-import com.par9uet.jm.storage.AppSecurityPreferences
-import com.par9uet.jm.storage.AppLockState
 import com.par9uet.jm.storage.LocalSettingManager
 import com.par9uet.jm.storage.MiscSettingsState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -22,22 +21,26 @@ import kotlinx.coroutines.flow.stateIn
 class OnboardingViewModel(
     private val localSettingManager: LocalSettingManager,
     private val appSecurityEditor: AppSecurityEditor,
-    private val appSecurityPreferences: AppSecurityPreferences,
     private val toastManager: ToastManager,
-    userManager: UserManager,
+    authState: StateFlow<SessionReadiness>,
 ) : ViewModel() {
-    val appLock: StateFlow<AppLockState> = appSecurityPreferences.appLock
+    internal val appLock = localSettingManager.lockOptions(viewModelScope)
+    // The switch opens credential setup. Activating the lock earlier would hide onboarding.
+    private val _lockRequested = MutableStateFlow(localSettingManager.appLock.value.enabled)
+    val lockRequested = _lockRequested.asStateFlow()
     val misc: StateFlow<MiscSettingsState> = localSettingManager.misc
-    val isSignedIn: StateFlow<Boolean> = userManager.authState
+    val isSignedIn: StateFlow<Boolean> = authState
         .map { it != SessionReadiness.Unauthenticated }
         .stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
-            userManager.authState.value != SessionReadiness.Unauthenticated,
+            authState.value != SessionReadiness.Unauthenticated,
         )
 
     fun completeOnboarding() {
-        localSettingManager.updateOnboardingCompleted(true)
+        if (!localSettingManager.completeOnboarding(_lockRequested.value)) {
+            toastManager.showAsync("设置保存失败，请重试")
+        }
     }
 
     fun setClipboardAutoDetect(enabled: Boolean): Boolean {
@@ -46,74 +49,27 @@ class OnboardingViewModel(
         return false
     }
 
-    fun toggleAppLockFromOnboarding(
-        requested: Boolean,
-        alreadyEnabled: Boolean,
-        passwordSet: Boolean,
-        patternSet: Boolean,
-    ): OnboardingAppLockResult? {
-        if (!requested && alreadyEnabled) {
+    fun requestAppLock(requested: Boolean) {
+        val current = localSettingManager.appLock.value
+        if (!requested && current.enabled) {
             toastManager.showAsync("已启用应用锁，引导中不能直接关闭，请先解锁后在设置中修改")
-            return null
+            return
         }
-        val ok = if (requested) {
-            appSecurityEditor.setAppLockEnabled(true)
-        } else {
-            appSecurityEditor.disableAndClearAppLock()
-        }
-        if (!ok) {
-            toastManager.showAsync("应用锁设置保存失败，请重试")
-            return null
-        }
-        // 以 store 为准：无凭据时编辑器可能拒绝启用，不能用 requested 当结果。
-        val actual = appSecurityPreferences.appLock.value
-        return OnboardingAppLockResult(
-            enabled = actual.enabled,
-            passwordSet = actual.password.isNotEmpty(),
-            patternSet = actual.pattern.isNotEmpty(),
-        )
+        if (!requested && current.hasCredential && !confirm(appSecurityEditor.disableAndClearAppLock())) return
+        _lockRequested.value = requested
     }
 
-    fun setOnboardingPassword(
-        password: String,
-        passwordLength: Int,
-        patternSet: Boolean,
-    ): OnboardingAppLockCredentialResult {
-        return if (appSecurityEditor.setPassword(password, passwordLength)) {
-            OnboardingAppLockCredentialResult(ok = true, passwordSet = true, patternSet = patternSet)
-        } else {
-            toastManager.showAsync("应用锁设置保存失败，请重试")
-            OnboardingAppLockCredentialResult(ok = false, passwordSet = false, patternSet = patternSet)
-        }
+    fun setOnboardingPassword(password: String): Boolean =
+        confirm(appSecurityEditor.setPassword(password, password.length))
+
+    fun setOnboardingPattern(pattern: String): Boolean = confirm(appSecurityEditor.setPattern(pattern))
+
+    fun selectOnboardingUnlockMode(mode: String) {
+        confirm(appSecurityEditor.selectUnlockMode(mode))
     }
 
-    fun setOnboardingPattern(
-        pattern: String,
-        passwordSet: Boolean,
-    ): OnboardingAppLockCredentialResult {
-        return if (appSecurityEditor.setPattern(pattern)) {
-            OnboardingAppLockCredentialResult(ok = true, passwordSet = passwordSet, patternSet = true)
-        } else {
-            toastManager.showAsync("应用锁设置保存失败，请重试")
-            OnboardingAppLockCredentialResult(ok = false, passwordSet = passwordSet, patternSet = false)
-        }
-    }
-
-    fun selectOnboardingUnlockMode(mode: String): Boolean {
-        if (appSecurityEditor.selectUnlockMode(mode)) return true
-        toastManager.showAsync("应用锁设置保存失败，请重试")
-        return false
+    private fun confirm(saved: Boolean): Boolean {
+        if (!saved) toastManager.showAsync("应用锁设置保存失败，请重试")
+        return saved
     }
 }
-
-data class OnboardingAppLockResult(
-    val enabled: Boolean,
-    val passwordSet: Boolean,
-    val patternSet: Boolean,
-)
-
-data class OnboardingAppLockCredentialResult(
-    val ok: Boolean,
-    val passwordSet: Boolean,
-    val patternSet: Boolean,
-)

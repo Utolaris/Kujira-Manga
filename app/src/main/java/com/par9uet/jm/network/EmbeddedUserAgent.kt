@@ -36,7 +36,7 @@ fun interface EmbeddedUserAgentProvider {
 object DeviceWebViewUserAgent {
     /**
      * 设备 WebView 预热失败（或纯 JVM 测试环境）时的统一回退 Chrome UA。
-     * 所有图片层请求（封面、阅读器、图床探针、保底下载）共用同一 Chrome UA 来源，
+     * API、封面、阅读器与保底下载请求共用同一 Chrome UA 来源，
      * 避免同一会话里同时发出两套不同的伪装 UA。
      */
     const val FALLBACK_CHROME_USER_AGENT: String =

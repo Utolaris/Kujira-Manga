@@ -1,12 +1,9 @@
 package com.par9uet.jm.di
 
-import com.google.gson.Gson
 import com.par9uet.jm.session.ClipboardDetectionSession
-import com.google.gson.GsonBuilder
-import com.google.gson.Strictness
 import com.par9uet.jm.repository.RemoteSettingRepository
 import com.par9uet.jm.coil.CoverImageHostResolver
-import com.par9uet.jm.image.JmImageHostHealthManager
+import com.par9uet.jm.image.FixedImageSource
 import com.par9uet.jm.repository.impl.RemoteSettingRepositoryImpl
 import com.par9uet.jm.storage.CookieStorage
 import com.par9uet.jm.storage.HistorySearchStorage
@@ -18,12 +15,14 @@ import com.par9uet.jm.storage.SecureCookieStorage
 import com.par9uet.jm.storage.SecureStorage
 import com.par9uet.jm.storage.SecureUserStorage
 import com.par9uet.jm.storage.UserStorage
-import com.par9uet.jm.startup.PostStartupCoordinator
 import com.par9uet.jm.storage.ApiEndpointPreference
 import com.par9uet.jm.storage.AppExperiencePreferences
 import com.par9uet.jm.storage.AppSecurityEditor
 import com.par9uet.jm.storage.AppSecurityPreferences
+import com.par9uet.jm.update.ApkTransfer
 import com.par9uet.jm.update.AppUpdateDownloadManager
+import com.par9uet.jm.update.AppUpdateDownloads
+import com.par9uet.jm.update.UpdateNotifications
 import com.par9uet.jm.storage.AppearanceEditor
 import com.par9uet.jm.storage.AppearancePreferences
 import com.par9uet.jm.storage.CacheNotificationPreferences
@@ -51,13 +50,16 @@ import com.par9uet.jm.session.UserManager
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.launcher.LauncherDisguiseApplier
 import com.par9uet.jm.launcher.LauncherIdentityApplier
+import com.par9uet.jm.diagnostics.LogOperations
+import com.par9uet.jm.ui.viewModel.LogViewerViewModel
+import com.par9uet.jm.utils.LogExporter
 import com.par9uet.jm.utils.log
+import com.par9uet.jm.ui.viewModel.AppEntryCoordinator
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
-import org.koin.core.context.GlobalContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.bind
 import org.koin.dsl.binds
@@ -90,7 +92,15 @@ val LOCAL_SETTING_MANAGER_ALIASES = arrayOf(
 )
 
 val appModule = module {
+    includes(startupModule)
+    viewModel { com.par9uet.jm.ui.viewModel.ImageSourceViewModel(get(), get()) }
+    factory { AppEntryCoordinator(get(), get(), lazy { get() }, get()) }
     single { ClipboardDetectionSession() }
+    single {
+        val context = get<android.content.Context>()
+        LogOperations { entries -> LogExporter.export(context, entries).absolutePath }
+    }
+    viewModel { LogViewerViewModel(get()) }
     single { DohManager(get(), get()) }
     single { com.par9uet.jm.network.createCdnConnectionPool() }
     single {
@@ -121,21 +131,10 @@ val appModule = module {
     single { HistorySearchStorage(get()) } bind HistorySearchStore::class
     single { ReadHistoryStorage(get()) } bind ReadHistoryStore::class
     single { LauncherDisguiseApplier(get()) } bind LauncherIdentityApplier::class
-    single {
-        JmImageHostHealthManager(
-            context = get(),
-            scope = get(),
-            configuredHostFlow = get<RemoteConfigPreferences>().remoteImageHost,
-            // Probes must share the app-wide DoH resolver; a bare OkHttpClient would
-            // leak CDN hostnames through system DNS on every init/network change.
-            baseHttpClient = get(),
-            // 由 NetworkConnectivityWatcher 统一在防抖清理连接池和 DoH 后触发切网刷新。
-            observeSystemNetwork = false,
-        )
-    }
-    single { CoverImageHostResolver(get<JmImageHostHealthManager>()) }
+    single { FixedImageSource(get<RemoteConfigPreferences>().remoteImageHost, get()) }
+    single { CoverImageHostResolver(get<FixedImageSource>()) }
 
-    single { RemoteSettingRepositoryImpl(get()) } bind RemoteSettingRepository::class
+    single { RemoteSettingRepositoryImpl(get()) { get<ContentLanguagePreferences>().appLanguage.value } } bind RemoteSettingRepository::class
 
     single { SessionReadinessHolder() }
     single { UserManager(get(), get(), get(), get(), nightLocalModePrompt = get(), connectionMode = get()) }
@@ -145,6 +144,8 @@ val appModule = module {
         RemoteConfigManager(
             remoteSettingFetch = com.par9uet.jm.network.RemoteSettingFetch(remoteSettingRepository::getRemoteSetting),
             store = get(),
+            endpoint = get<ApiEndpointPreference>().apiEndpoint,
+            scope = get(),
         )
     } bind RemoteConfigPreferences::class
     // All interface aliases resolve to the same LocalSettingManager singleton.
@@ -225,8 +226,10 @@ val appModule = module {
     single { com.par9uet.jm.startup.StartupHomeLoad() }
     single { com.par9uet.jm.core.concurrent.BackgroundWork() }
     single { com.par9uet.jm.core.concurrent.ForegroundWork() }
-    single { PostStartupCoordinator(get(), GlobalContext.get(), get<com.par9uet.jm.core.concurrent.BackgroundWork>().context, get()) }
-    single { AppUpdateDownloadManager(get(), get(), get(), get(), get()) } bind com.par9uet.jm.update.AppUpdateDownloads::class
+    single {
+        val transfer = ApkTransfer(get(), get(), get())
+        AppUpdateDownloadManager(get(), get(), transfer, UpdateNotifications(get())::show)
+    } bind AppUpdateDownloads::class
     single {
         com.par9uet.jm.update.GithubReleaseSource(get())
     } bind com.par9uet.jm.update.ReleaseSource::class
@@ -235,7 +238,7 @@ val appModule = module {
     viewModel { com.par9uet.jm.ui.viewModel.AppUpdateViewModel(get(), get(), get(), get(), get()) }
     viewModel { com.par9uet.jm.ui.viewModel.DohSettingViewModel(get(), get()) }
     viewModel { com.par9uet.jm.ui.viewModel.AppLockSettingViewModel(get(), get(), get()) }
-    viewModel { com.par9uet.jm.ui.viewModel.OnboardingViewModel(get(), get(), get(), get(), get()) }
+    viewModel { com.par9uet.jm.ui.viewModel.OnboardingViewModel(get(), get(), get(), get<UserManager>().authState) }
     single { com.par9uet.jm.backup.BackupManager() }
     single<com.par9uet.jm.backup.BackupTaskScheduler> {
         val downloadManager = get<com.par9uet.jm.download.coordinator.DownloadManager>()
@@ -268,6 +271,4 @@ val appModule = module {
             toastManager = get(),
         )
     }
-
-    single<Gson> { GsonBuilder().setStrictness(Strictness.LENIENT).serializeNulls().create() }
 }

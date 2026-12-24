@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
@@ -39,6 +41,8 @@ import com.par9uet.jm.ui.components.MotionTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.par9uet.jm.ui.viewModel.ImageSourceViewModel
+import org.koin.compose.viewmodel.koinActivityViewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +70,8 @@ fun LocalSettingScreen(
     cachePathViewModel: com.par9uet.jm.ui.viewModel.CachePathViewModel = org.koin.compose.viewmodel.koinViewModel(),
 ) {
     val mainNavController = LocalMainNavController.current
+    val imageSources: ImageSourceViewModel = koinActivityViewModel()
+    val imageSource by imageSources.state.collectAsState()
     val ui by settingsViewModel.uiState.collectAsState()
     val cachePath by cachePathViewModel.state.collectAsState()
     var showCachePathDialog by remember { mutableStateOf(false) }
@@ -280,7 +286,7 @@ fun LocalSettingScreen(
                     )
                     SettingsNavigationRow(
                         Icons.Rounded.Api,
-                        "网络推荐节点",
+                        "API 线路",
                         ui.apiEndpoint
                     ) {
                         openSetting(SettingType.Api)
@@ -310,6 +316,20 @@ fun LocalSettingScreen(
             }
             item {
                 LocalSettingsSection(title = "\u9605\u8bfb") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text("漫画图源", style = MaterialTheme.typography.bodyLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            imageSource.sources.forEach { source ->
+                                FilterChip(
+                                    selected = source.id == imageSource.selected,
+                                    enabled = !imageSource.switching,
+                                    onClick = { imageSources.select(source.id) },
+                                    label = { Text(source.title) },
+                                )
+                            }
+                        }
+                        if (imageSource.switching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                     SettingsNavigationRow(Icons.Rounded.Tune, "\u56fe\u7247\u9884\u52a0\u8f7d", prefetchText(ui.prefetchCount)) {
                         openSetting(SettingType.PrefetchCount)
                     }

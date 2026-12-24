@@ -58,7 +58,7 @@ class AppDatabaseMigrationTest {
     fun `v2 through v5 migration preserves downloads and creates favorite schema`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         database = Room.databaseBuilder(context, AppDatabase::class.java, databaseFile.name)
-            .addMigrations(*com.par9uet.jm.di.appDatabaseMigrations.toTypedArray())
+            .addMigrations(*appDatabaseMigrations.toTypedArray())
             .build()
 
         val opened = database!!.openHelper.writableDatabase

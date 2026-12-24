@@ -4,7 +4,7 @@ import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.encryptOfficialResponse
 import com.par9uet.jm.retrofit.createPublicRetrofit
-import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
+import com.par9uet.jm.network.FixedApiRoute
 import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import com.par9uet.jm.retrofit.service.ComicService
 import com.par9uet.jm.storage.ApiEndpointPreference
@@ -29,7 +29,7 @@ class NetworkHomeLanguageTest {
             val endpoint = object : ApiEndpointPreference {
                 override val apiEndpoint = MutableStateFlow(server.url("/").toString())
             }
-            val service = createPublicRetrofit(BaseUrlInterceptor(endpoint), ToastManager(), Dns.SYSTEM)
+            val service = createPublicRetrofit(FixedApiRoute(endpoint).publicInterceptors, ToastManager(), Dns.SYSTEM)
                 .create(ComicService::class.java)
             val source = RetrofitNetworkHomeDataSource(service, preferences)
             val encoded = encryptOfficialResponse("[]", PublicApiSignature.timestamp)

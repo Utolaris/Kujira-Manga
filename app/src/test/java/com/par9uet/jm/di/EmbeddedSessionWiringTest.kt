@@ -9,6 +9,7 @@ import com.par9uet.jm.network.AuthenticatedEmbeddedClient
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.repository.ComicRepository
 import com.par9uet.jm.session.UserRepository
+import com.par9uet.jm.session.UserContentRepository
 import com.par9uet.jm.storage.CookieStorage
 import com.par9uet.jm.storage.DohPreferences
 import com.par9uet.jm.storage.DohPreferencesEditor
@@ -17,6 +18,7 @@ import com.par9uet.jm.storage.UserStorage
 import com.par9uet.jm.core.model.User
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -65,7 +67,7 @@ class EmbeddedSessionWiringTest {
         val koin = app.koin
         try {
             assertNotNull(koin.get<AuthenticatedEmbeddedClient>())
-            assertNotNull(koin.get<UserRepository>())
+            assertSame(koin.get<UserRepository>(), koin.get<UserContentRepository>())
             assertNotNull(koin.get<ComicEmbeddedDataSource>())
             assertNotNull(koin.get<ComicRepository>())
             assertNotNull(koin.get<ComicService>())

@@ -29,13 +29,23 @@ import kotlin.coroutines.coroutineContext
 internal enum class BackupStep { None, SelectContent, SelectProtection, SetPassword, SetPattern }
 internal enum class RestoreStep { None, VerifyPassword, VerifyPattern, SelectContent, SelectComicCache }
 
+/** Only the information needed by the picker. JSON and protection metadata stay private. */
+internal data class RestorePreview(
+    val includeLocalSetting: Boolean,
+    val includeComicCache: Boolean,
+    val comicCacheCount: Int,
+)
+
+private fun BackupFile.preview() =
+    RestorePreview(meta.includeLocalSetting, meta.includeComicCache, meta.comicCacheCount)
+
 internal data class BackupRestoreUiState(
     val backupStep: BackupStep = BackupStep.None,
     val contentOptions: BackupContentOptions = BackupContentOptions(),
     val createDocumentName: String? = null,
     val awaitingDocument: Boolean = false,
     val busy: Boolean = false,
-    val restoreBackup: BackupFile? = null,
+    val restorePreview: RestorePreview? = null,
     val restoreStep: RestoreStep = RestoreStep.None,
     val restoreGroups: List<ComicGroupBackup> = emptyList(),
 )
@@ -48,6 +58,7 @@ internal class BackupRestoreViewModel(
     private val _state = MutableStateFlow(BackupRestoreUiState())
     val state = _state.asStateFlow()
     private var draft = BackupDraft()
+    private var restoreFile: BackupFile? = null
     private var restoreOptions = BackupContentOptions()
     private var operationJob: Job? = null
     private var operationId = 0L
@@ -159,9 +170,10 @@ internal class BackupRestoreViewModel(
         runOperation("恢复失败") {
             val backup = operations.read(uri)
             coroutineContext.ensureActive()
+            restoreFile = backup
             _state.update {
                 it.copy(
-                    restoreBackup = backup,
+                    restorePreview = backup.preview(),
                     restoreStep = when {
                         codec.needsPassword(backup) -> RestoreStep.VerifyPassword
                         codec.needsPattern(backup) -> RestoreStep.VerifyPattern
@@ -174,7 +186,7 @@ internal class BackupRestoreViewModel(
 
     fun verifyPassword(password: String): Boolean {
         val current = _state.value
-        val backup = current.restoreBackup ?: return false
+        val backup = restoreFile ?: return false
         if (current.restoreStep != RestoreStep.VerifyPassword || !codec.verifyPassword(backup, password)) return false
         verifiedPassword = password
         if (codec.needsPattern(backup)) {
@@ -186,7 +198,7 @@ internal class BackupRestoreViewModel(
 
     fun verifyPattern(pattern: String): Boolean {
         val current = _state.value
-        val backup = current.restoreBackup ?: return false
+        val backup = restoreFile ?: return false
         if (current.restoreStep != RestoreStep.VerifyPattern || !codec.verifyPattern(backup, pattern)) return false
         verifiedPattern = pattern
         return unlockAndSelectContent(backup, verifiedPassword, pattern)
@@ -215,52 +227,59 @@ internal class BackupRestoreViewModel(
             _state.update { it.copy(restoreStep = step) }
             return false
         }
+        restoreFile = unlocked
         _state.update {
-            it.copy(restoreBackup = unlocked, restoreStep = RestoreStep.SelectContent)
+            it.copy(restorePreview = unlocked.preview(), restoreStep = RestoreStep.SelectContent)
         }
         return true
     }
 
     fun selectRestoreContent(options: BackupContentOptions) {
         val current = _state.value
-        val backup = current.restoreBackup ?: return
+        val backup = restoreFile ?: return
         if (current.restoreStep != RestoreStep.SelectContent) return
         restoreOptions = options
         if (options.includeComicCache) {
             when (val section = codec.extractComicCache(backup)) {
                 is BackupSectionResult.Success -> {
                     _state.update {
-                        it.copy(restoreStep = RestoreStep.SelectComicCache, restoreGroups = section.value.groups)
+                        // Selection and grid keys both identify a group by comic ID.
+                        it.copy(
+                            restoreStep = RestoreStep.SelectComicCache,
+                            restoreGroups = section.value.groups.distinctBy { group -> group.id },
+                        )
                     }
                 }
                 // Old format / option was never included: proceed without cache rather than
                 // pretending an empty selection was the file's content.
                 BackupSectionResult.Missing -> {
                     toastManager.showAsync("该备份不含缓存目录内容")
-                    restoreSelected(emptyList())
+                    restoreSelected(emptySet())
                 }
                 // Corrupted content must not become “empty restore succeeded” or an NPE.
                 BackupSectionResult.Corrupted -> {
                     toastManager.showAsync("备份中的缓存目录内容已损坏，无法恢复")
                 }
             }
-        } else restoreSelected(emptyList())
+        } else restoreSelected(emptySet())
     }
 
-    fun restoreSelected(groups: List<ComicGroupBackup>) {
+    fun restoreSelected(selectedIds: Set<Int>) {
         val current = _state.value
-        val backup = current.restoreBackup ?: return
+        val backup = restoreFile ?: return
         if (current.restoreStep != RestoreStep.SelectContent && current.restoreStep != RestoreStep.SelectComicCache) return
+        val groups = current.restoreGroups.filter { it.id in selectedIds }
         val includeSettings = restoreOptions.includeLocalSetting
         runOperation("恢复失败") {
             val message = operations.restore(backup, includeSettings, groups)
             coroutineContext.ensureActive()
             toastManager.showAsync(message)
-            _state.update { it.copy(restoreBackup = null, restoreStep = RestoreStep.None, restoreGroups = emptyList()) }
+            clearRestore()
+            _state.update { it.copy(restorePreview = null, restoreStep = RestoreStep.None, restoreGroups = emptyList()) }
         }
     }
 
-    fun skipComicCache() = restoreSelected(emptyList())
+    fun skipComicCache() = restoreSelected(emptySet())
 
     fun cancelRestore() {
         reset()
@@ -273,10 +292,15 @@ internal class BackupRestoreViewModel(
         operationId++
         operationJob?.cancel()
         draft = BackupDraft()
+        clearRestore()
+        _state.value = BackupRestoreUiState()
+    }
+
+    private fun clearRestore() {
+        restoreFile = null
         restoreOptions = BackupContentOptions()
         verifiedPassword = null
         verifiedPattern = null
-        _state.value = BackupRestoreUiState()
     }
 
     private fun runOperation(errorPrefix: String, block: suspend () -> Unit) {

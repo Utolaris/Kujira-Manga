@@ -91,9 +91,12 @@ internal fun ParseResponseException.isUpstreamCommentUsernameMappingFailure(): B
 /** Require a protocol code, never infer authentication failure from human-readable prose. */
 internal fun ResponseException.isAuthenticationFailure(): Boolean {
     if (errorCode == 401) return true
+    // Upstream 2.0.0 reports in-band login rejection through its own protocol messages.
+    val text = message.orEmpty()
+    if (text.contains("請先登入會員") || text.contains("登录状态无效")) return true
     if (errorCode !in 200..299) return false
     // The SDK wraps business-code rejection with the original HTTP status and JSON body.
-    val payload = message.orEmpty().substringAfter("error message: ", "")
+    val payload = text.substringAfter("error message: ", "")
     return runCatching {
         JsonParser.parseString(payload).asJsonObject.get("code")?.asInt == 401
     }.getOrDefault(false)

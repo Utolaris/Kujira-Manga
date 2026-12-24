@@ -10,17 +10,8 @@ import io.github.jukomu.jmcomic.api.exception.NetworkException
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException
 import io.github.jukomu.jmcomic.api.exception.ResponseException
 import kotlinx.coroutines.CancellationException
+import com.par9uet.jm.utils.causeChainText
 import java.io.IOException
-
-/** 把异常链压成一行，供日志与用户可见文案使用，避免只剩「登录失效」。 */
-internal fun Throwable.causeChainText(maxDepth: Int = 8): String {
-    return generateSequence(this) { it.cause }
-        .take(maxDepth)
-        .joinToString(" <- ") { t ->
-            val msg = t.message?.replace('\n', ' ')?.take(160).orEmpty()
-            "${t.javaClass.simpleName}:$msg"
-        }
-}
 
 internal fun Throwable.isFavoriteRateLimit(): Boolean =
     generateSequence(this) { it.cause }.take(16).any {

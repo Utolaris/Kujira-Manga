@@ -9,24 +9,20 @@ import com.par9uet.jm.utils.logError
 import com.par9uet.jm.utils.redactSensitiveJson
 import io.github.jukomu.jmcomic.api.enums.ClientType
 import io.github.jukomu.jmcomic.api.exception.ResponseException
+import io.github.jukomu.jmcomic.api.model.JmAlbum
 import io.github.jukomu.jmcomic.api.model.JmUserInfo
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
+import io.github.jukomu.jmcomic.core.constant.JmConstants
 import io.github.jukomu.jmcomic.core.config.JmConfiguration
 import io.github.jukomu.jmcomic.core.net.OkHttpBuilder
-import io.github.jukomu.jmcomic.core.net.provider.DomainProbe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import okhttp3.Cookie
-import okhttp3.OkHttpClient
 import okhttp3.Protocol
-import okhttp3.Request
 import okhttp3.Response
-import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.LinkedBlockingQueue
@@ -50,18 +46,12 @@ import java.util.concurrent.TimeUnit
  * 4. 登录成功后的 cookie 提交由 UserManager 在会话锁内完成（activateCandidateSession），
  *    网络请求本身不持有该锁。
  *
- * The client is created on the first embedded-API request, never while the application shell is
- * starting. Domain probing therefore belongs to the request path and cannot delay TTID/TTI.
+ * SDK、候选登录和章节兜底共用设置中的 API 线路。
  */
-class EmbeddedClientManager(
+class EmbeddedClientManager internal constructor(
     private val cookieStorage: CookieStorage,
     private val dohManager: com.par9uet.jm.network.DohManager,
-    private val userAgentProvider: EmbeddedUserAgentProvider,
-    /**
-     * 共享的、无 cookie 的 DoH 基座客户端（见 `di/AppModule.kt` 的 OkHttpClient 清单）。
-     * 域名重赛探针由它 `.newBuilder()` 派生，避免再新造客户端、也避免绕开 DoH。
-     */
-    private val baseHttpClient: OkHttpClient,
+    private val route: FixedApiRoute,
     /** 内置 API 请求的 `lang` 取值来源（用户设置，默认简体）。 */
     private val languageProvider: EmbeddedRequestLanguageProvider,
 ) {
@@ -86,25 +76,17 @@ class EmbeddedClientManager(
     private data class SharedClient(
         val client: JmApiClient,
         val contentClient: LanguageAwareJmApiClient,
-        val domainManager: io.github.jukomu.jmcomic.core.net.provider.JmDomainManager,
-        val domainPinning: EmbeddedDomainPinning?,
-        val loginBusinessCode: ThreadLocal<Int?>,
         val clientSessionGeneration: Long,
     )
 
     @Volatile
     private var sharedClient: SharedClient? = null
-    /** Last trusted API host actually used by the active session, not an independent race. */
-    @Volatile
-    private var activeApiHost: String? = null
     private val sharedSessionGeneration = AtomicLong(0L)
     private val readRevision = AtomicLong()
     // Chapter URLs depend on the authenticated session, not on comments or favorites.
     private val chapterRevision = AtomicLong()
     internal fun chapterScope() = chapterRevision.get() to currentLanguage()
     internal fun readScope() = readRevision.get() to currentLanguage()
-
-    private val contentRoutingState = SessionBoundContentRoutingState { sharedSessionGeneration.get() }
 
     /** `/login` 尝试的滑动窗口时间戳，仅供 [recordLoginAttempt] 的密度观测，不参与业务判断。 */
     private val loginAttemptTimestamps = ArrayDeque<Long>()
@@ -130,83 +112,16 @@ class EmbeddedClientManager(
 
     fun getAlbum(id: String) = getSharedClient().contentClient.getAlbum(id)
 
-    fun getPhoto(id: String) = getSharedClient().contentClient.getPhoto(id)
-
     internal fun currentSessionGeneration(): Long = sharedSessionGeneration.get()
 
     internal fun currentLanguage(): String? = EmbeddedRequestLanguageScope.current(languageProvider)
 
-    internal fun hasPreferredAlternateContentHost(): Boolean {
-        val currentHost = activeApiHost ?: sharedClient?.domainPinning?.pinnedDomainOrNull()
-        return contentRoutingState.hasPreferredFor(currentHost)
-    }
-
-    /**
-     * 当当前固定节点对 `/chapter` 与 `/comic_read` 返回 HTTP 200 但 `images: []`（或请求失败）时，
-     * 使用共享 DoH 无 cookie 客户端在其余候选官方节点上直连 `/comic_read`，不影响已登录会话域名亲和性。
-     *
-     * - 绑定请求发起时的会话代次，登出/切号后的迟到响应不会污染新会话选路；
-     * - 通过 [excludedHosts] 保证同一章节加载周期内每个备用节点最多尝试一次；
-     * - 通过 [totalBudgetMs] 限制总等待时长，并在每次尝试前及网络调用中透传协程取消。
-     */
-    internal suspend fun fetchComicReadFromAlternateDomains(
-        id: String,
-        markCurrentHostBroken: Boolean = true,
-        excludedHosts: MutableSet<String> = mutableSetOf(),
-        maxHosts: Int = Int.MAX_VALUE,
-        totalBudgetMs: Long = CONTENT_FALLBACK_TOTAL_BUDGET_MS,
-    ): EmbeddedComicReadPageList? {
-        currentCoroutineContext().ensureActive()
-        if (totalBudgetMs <= 0L || maxHosts <= 0) return null
-        val requestGeneration = sharedSessionGeneration.get()
-        val shared = getSharedClient()
-        val currentHost = activeApiHost ?: shared.domainPinning?.pinnedDomainOrNull()
-        val candidates = contentApiDomains(shared.domainPinning?.trustedDomains().orEmpty(), shared.domainManager.domains)
-        val orderedHosts = orderAlternateContentDomains(
-            candidates = candidates,
-            failedHost = currentHost,
-            preferredHost = contentRoutingState.preferredHostOrNull(),
-            excludedHosts = excludedHosts,
-        ).take(maxHosts)
-        val language = EmbeddedRequestLanguageScope.current(languageProvider)
-        val userAgent = userAgentProvider.userAgent() ?: DeviceWebViewUserAgent.currentOrChromeFallback()
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalBudgetMs)
-        for (host in orderedHosts) {
-            currentCoroutineContext().ensureActive()
-            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
-            if (remainingMs <= 0L) break
-            excludedHosts.add(host)
-            val attemptTimeoutMs = minOf(CONTENT_FALLBACK_CALL_TIMEOUT_MS, remainingMs)
-            val result = try {
-                fetchComicReadFromHost(
-                    client = contentFallbackClient,
-                    host = host,
-                    id = id,
-                    language = language,
-                    userAgent = userAgent,
-                    callTimeoutMs = attemptTimeoutMs,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                logError("EmbeddedContent", "备用节点 $host 获取漫画 $id 图片列表失败：${error.message}")
-                null
-            }
-            if (result != null && result.images.isNotEmpty()) {
-                val brokenHost = currentHost?.takeIf { markCurrentHostBroken && it.isNotBlank() }
-                contentRoutingState.publishIfCurrent(
-                    expectedGeneration = requestGeneration,
-                    preferredHost = host,
-                    brokenHost = brokenHost,
-                )
-                log(
-                    "EmbeddedContent",
-                    "漫画 $id 图片列表已通过备用节点 $host 获取（共 ${result.images.size} 页，原节点=$currentHost）",
-                )
-                return result
-            }
-        }
-        return null
+    internal fun fetchComicRead(id: String, language: String?): JmAlbum? {
+        val client = getClient()
+        val languageProvider = EmbeddedRequestLanguageProvider { language }
+        return EmbeddedRequestLanguageScope.withLanguage(languageProvider) {
+            client.getComicRead(id)
+        }.takeIf { it.images.isNotEmpty() }
     }
 
     private fun getSharedClient(): SharedClient {
@@ -220,11 +135,8 @@ class EmbeddedClientManager(
                     clientSessionGeneration = sessionGeneration,
                 )
                 SharedClient(
-                    client = created.contentClient.client,
-                    contentClient = created.contentClient,
-                    domainManager = created.domainManager,
-                    domainPinning = created.domainPinning,
-                    loginBusinessCode = loginBusinessCode,
+                    client = created.client,
+                    contentClient = created,
                     clientSessionGeneration = sessionGeneration,
                 ).also { sharedClient = it }
             }
@@ -243,7 +155,7 @@ class EmbeddedClientManager(
         password: String,
         origin: AuthAttemptOrigin = AuthAttemptOrigin.UNSPECIFIED,
     ): EmbeddedLoginResult {
-        val loginHost = activeApiHost
+        val loginUrl = route.endpoint
         val loginBusinessCode = ThreadLocal<Int?>()
         val loginJwtToken = ThreadLocal<String?>()
         loginBusinessCode.set(null)
@@ -252,17 +164,13 @@ class EmbeddedClientManager(
             loginBusinessCode = loginBusinessCode,
             loginJwtToken = loginJwtToken,
             clientSessionGeneration = null,
-            loginHost = loginHost,
-        ).contentClient.client
+        ).client
         val attempt = recordLoginAttempt(origin)
         return try {
             // Preserve backend affinity without sharing the active authentication token.
-            if (loginHost != null) {
-                val loginUrl = okhttp3.HttpUrl.Builder().scheme("https").host(loginHost).build()
-                candidate.setCookies(cookieStorage.getOrNull().orEmpty().filter {
-                    it.name == "__cflb" && it.expiresAt > System.currentTimeMillis() && it.matches(loginUrl)
-                })
-            }
+            candidate.setCookies(cookieStorage.getOrNull().orEmpty().filter {
+                it.name == "__cflb" && it.expiresAt > System.currentTimeMillis() && it.matches(loginUrl)
+            })
             val userInfo = candidate.login(username, password)
             val sessionCookies = candidate.getCookies()
             val cookieNames = sessionCookies.map { it.name }
@@ -389,64 +297,18 @@ class EmbeddedClientManager(
             sharedSessionGeneration.incrementAndGet()
             chapterRevision.incrementAndGet()
             readRevision.incrementAndGet()
-            activeApiHost = null
-            contentRoutingState.clear()
             sharedClient?.also { sharedClient = null }
         }
         staleClient?.client?.setCookies(emptyList())
         staleClient?.client?.let(::closeAsync)
     }
 
-    /**
-     * 「被固定的域名疑似崩溃」时重新竞速用的可达性探针。
-     * 只在累计到失败阈值时跑一次。
-     *
-     * **派生自注入的共享 DoH 基座**（`.newBuilder()`），沿用 `di/AppModule.kt` 里那张
-     * OkHttpClient 清单要求的约定：不新造客户端、不绕开 DoH、不带 cookie。
-     */
-    private val domainProbeClient: OkHttpClient by lazy {
-        baseHttpClient.newBuilder()
-            .addInterceptor(apiTraffic)
-            .connectTimeout(DOMAIN_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(DOMAIN_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .callTimeout(DOMAIN_PROBE_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
-
-    /** 跨节点读取漫画内容用的无 cookie 客户端，派生自共享 DoH 基座。 */
-    private val contentFallbackClient: OkHttpClient by lazy {
-        baseHttpClient.newBuilder()
-            .addInterceptor(apiTraffic)
-            // 禁用 HTTP/2 跨域名连接合并（Connection Coalescing），避免同 Cloudflare IP 多域名触发 421 Misdirected Request。
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(CONTENT_FALLBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .callTimeout(CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(false)
-            .build()
-    }
-
-    private val domainProbe = DomainProbe { domain ->
-        runCatching {
-            val request = Request.Builder().url("https://$domain/").head().build()
-            domainProbeClient.newCall(request).execute().use { true }
-        }.getOrDefault(false)
-    }
-
-    private data class CreatedClient(
-        val contentClient: LanguageAwareJmApiClient,
-        val domainManager: io.github.jukomu.jmcomic.core.net.provider.JmDomainManager,
-        val domainPinning: EmbeddedDomainPinning?,
-    )
-
     private fun createClient(
         persistCookies: Boolean,
         loginBusinessCode: ThreadLocal<Int?>,
         loginJwtToken: ThreadLocal<String?>? = null,
         clientSessionGeneration: Long?,
-        loginHost: String? = null,
-    ): CreatedClient {
+    ): LanguageAwareJmApiClient {
         val config = JmConfiguration.Builder()
             .clientType(ClientType.API)
             .executor(clientExecutor)
@@ -454,73 +316,26 @@ class EmbeddedClientManager(
             // 禁用 SDK 不区分 HTTP 方法的通用重试（避免重放收藏切换、评论、签到等非幂等 POST 写操作）；
             // 仅由下方 IdempotentReadRetryInterceptor 对幂等读请求（GET/HEAD）执行最多 1 次重试。
             .retryTimes(0)
-            .apply { if (loginHost != null) apiDomains(listOf(loginHost)) }
+            .apiDomains(JmConstants.DEFAULT_API_DOMAINS)
             .imageTimeout(Duration.ofSeconds(60))
             .downloadThreadPoolSize(2)
-            .domainProbeTimeoutMs(3000)
             .build()
         val context = OkHttpBuilder.build(config)
         val domainManager = context.domainManager
-        // 只在持久化的共享客户端上启用「冷启动竞速一次后固定域名」。
-        // 登录候选通过 withEmbeddedLoginHost 沿用活动会话的实际请求域名。
-        val domainPinning = if (persistCookies) {
-            EmbeddedDomainPinning(
-                domainManager = domainManager,
-                scope = cleanupScope,
-                probe = domainProbe,
-            ).also { it.start() }
-        } else {
-            null
-        }
-        // Route every JMComic API request through the shared DoH resolver while keeping the
-        // library's own domain manager, session generation, cookies and AVS handling intact.
-        // 禁用 HTTP/2 跨域名连接合并：JM 多个官方 API 域名共用 Cloudflare IP 与多域证书，
-        // OkHttp HTTP/2 连接复用会导致 TLS SNI 与 Host 不一致，被 Cloudflare 直接拒为 421 Misdirected Request。
         val clientWithCookieInjection = context.client.newBuilder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .dns(dohManager)
-            .retryOnConnectionFailure(false)
+            .fixedApiRoute(route)
             .addInterceptor(EmbeddedRequestControlScope)
-            .apply {
-                if (domainPinning != null) {
-                    addInterceptor(IdempotentReadRetryInterceptor(
-                        alternateHostsProvider = { failedUrl ->
-                            orderAlternateContentDomains(
-                                candidates = readRetryDomains(failedUrl, domainPinning.trustedDomains(), domainManager.domains),
-                                failedHost = failedUrl.host,
-                                preferredHost = contentRoutingState.preferredHostOrNull(),
-                            )
-                        },
-                    ))
-                }
-            }
+            .apply { if (persistCookies) addInterceptor(IdempotentReadRetryInterceptor()) }
             .addInterceptor(apiTraffic)
             .addInterceptor { chain ->
-                val trustedDomains = contentApiDomains(
-                    pinned = domainPinning?.trustedDomains(),
-                    active = domainManager.domains,
-                    loginHost = loginHost,
-                )
-                val request = chain.request()
-                    .withOfficialDomainServerOrder()
-                    .withEmbeddedLoginHost(loginHost, trustedDomains)
-                    .withEmbeddedLang(trustedDomains, EmbeddedRequestLanguageScope.current(languageProvider))
-                    .withEmbeddedSearchDate(trustedDomains)
-                    .withEmbeddedUserAgent(userAgentProvider.userAgent())
-                    .withOfficialApiRequest(trustedDomains)
-                val host = request.url.host
-                val response = try {
-                    chain.proceed(request)
-                } catch (error: IOException) {
-                    if (!chain.call().isCanceled() && !EmbeddedRequestControlScope.isStopped()) {
-                        domainPinning?.onTransportFailure(host)
-                    }
-                    throw error
-                }
+                val incoming = chain.request()
+                val trustedDomains = setOf(incoming.url.host)
+                // SDK 2.x signs and decodes each request with its own timestamp.
+                val request = incoming.withEmbeddedLang(trustedDomains, currentLanguage())
+                val response = chain.proceed(request)
                 if (request.method !in listOf("GET", "HEAD")) readRevision.incrementAndGet()
-                if (response.code != 500) {
-                    domainPinning?.onAttempt(host, EmbeddedDomainPinning.outcomeForStatus(response.code))
-                }
                 response
             }
             .addInterceptor { chain ->
@@ -530,23 +345,15 @@ class EmbeddedClientManager(
                 response
             }
             .addNetworkInterceptor { chain ->
-                // Reevaluate every redirect after BridgeInterceptor. The persisted active
-                // snapshot is authoritative, including on a fresh SDK client with no loginHost.
+                // Only the resolved endpoint can receive credentials. Redirects are disabled.
                 val original = chain.request()
-                val trustedAuthDomains = buildSet {
-                    addAll(domainManager.domains)
-                    domainPinning?.trustedDomains()?.let(::addAll)
-                }
-                if (persistCookies && original.url.isHttps && original.url.host in domainManager.domains) {
-                    synchronized(this) {
-                        if (isCurrentSession(clientSessionGeneration)) activeApiHost = original.url.host
-                    }
+                val trustedAuthDomains = setOf(route.endpoint.host)
+                if (!original.url.isHttps || original.url.host !in trustedAuthDomains) {
+                    throw java.io.IOException("API 线路已更改，请重试")
                 }
                 var sentCookieNames: List<String> = emptyList()
                 val request = if (persistCookies) {
-                    // getOrNull()==null（Keystore 暂不可读）时不注入也不 merge 写回，
-                    // 避免空列表覆盖完整认证快照；同时覆盖域名固定前后的全部官方可信域，
-                    // 确保 /favorite、/watch_list 在 5xx 切到备用域名重试时仍携带 AVS 与 JWT。
+                    // getOrNull()==null（Keystore 暂不可读）时不注入也不合并写回。
                     val allowed = if (isCurrentSession(clientSessionGeneration)) {
                         embeddedCookiesForRequest(
                             cookieStorage.getOrNull().orEmpty(),
@@ -566,13 +373,11 @@ class EmbeddedClientManager(
                     logError(
                         "AuthEmbedded",
                         "401 host=${request.url.host} path=${request.url.encodedPath} " +
-                            "sentCookies=$sentCookieNames " +
-                            "pinned=${domainPinning?.pinnedDomainOrNull()} " +
-                            "domainCount=${domainManager.domains.size}",
+                            "sentCookies=$sentCookieNames",
                     )
                 }
                 if (persistCookies && clientSessionGeneration != null &&
-                    request.url.isHttps && request.url.host in domainManager.domains
+                    request.url.host == route.endpoint.host
                 ) {
                     synchronized(this) {
                         if (isCurrentSession(clientSessionGeneration)) {
@@ -589,25 +394,24 @@ class EmbeddedClientManager(
                     }
                 }
                 // BridgeInterceptor saves headers into the candidate jar after this returns.
-                // Only SDK login's decoded JSON `s` may create AVS, including during redirects
-                // and background domain probes; otherwise parent-domain AVS can win selection.
+                // Only SDK login's decoded JSON field s may create AVS.
                 if (persistCookies) response else response.newBuilder()
                     .headers(response.headers.withoutEmbeddedSessionCookie())
                     .build()
             }
             .build()
         val jmClient = JmApiClient(config, clientWithCookieInjection, context.cookieManager, domainManager)
+        if (persistCookies) {
+            // 会话恢复由 UserManager 统一调度，禁用 SDK 隐式自动重登/续登绑定。
+            jmClient.requireSessionRecoveryBinding()
+        }
         if (persistCookies && isCurrentSession(clientSessionGeneration)) {
             // 活动客户端创建时恢复完整持久化会话（含 AVS），进程重启后收藏等认证请求
             // 无需等待网络验证即可使用已恢复的会话。
             restoreSessionIntoClient(jmClient)
         }
 
-        return CreatedClient(
-            contentClient = LanguageAwareJmApiClient(jmClient, config.cachePool, languageProvider),
-            domainManager = domainManager,
-            domainPinning = domainPinning,
-        )
+        return LanguageAwareJmApiClient(jmClient, config.cachePool, languageProvider)
     }
 
     private fun restoreSessionIntoClient(client: JmApiClient) {
@@ -696,13 +500,6 @@ class EmbeddedClientManager(
 
     internal companion object {
         private const val LOGIN_RESPONSE_PEEK_BYTES = 256L * 1024L
-        private const val DOMAIN_PROBE_TIMEOUT_SECONDS = 3L
-        private const val DOMAIN_PROBE_CALL_TIMEOUT_SECONDS = 4L
-        private const val CONTENT_FALLBACK_CONNECT_TIMEOUT_SECONDS = 6L
-        private const val CONTENT_FALLBACK_READ_TIMEOUT_SECONDS = 8L
-        private const val CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS = 10L
-        private const val CONTENT_FALLBACK_CALL_TIMEOUT_MS = CONTENT_FALLBACK_CALL_TIMEOUT_SECONDS * 1_000L
-        internal const val CONTENT_FALLBACK_TOTAL_BUDGET_MS = 22_000L
 
         /** Diagnostic window only; recovery uses its own 30s–300s cooldown. */
         private const val LOGIN_ATTEMPT_WINDOW_MS = 300_000L

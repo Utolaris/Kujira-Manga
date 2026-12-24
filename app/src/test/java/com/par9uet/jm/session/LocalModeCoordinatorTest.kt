@@ -15,7 +15,6 @@ import com.par9uet.jm.favorites.data.FavoriteRemotePage
 import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
 import com.par9uet.jm.favorites.model.FavoriteSyncReport
 import com.par9uet.jm.favorites.usecase.SyncLocalModeFavoritesOnExit
-import com.par9uet.jm.retrofit.model.LoginResponse
 import com.par9uet.jm.storage.CookieStorage
 import com.par9uet.jm.storage.LocalBrowseHistoryEntry
 import com.par9uet.jm.storage.LocalBrowseHistoryManager
@@ -32,7 +31,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -61,7 +62,7 @@ class LocalModeCoordinatorTest {
             if (failLogin) return NetWorkResult.Error("登录态失效")
             val id = if (username == "B") 8 else 7
             return NetWorkResult.Success(CandidateSession(
-                LoginResponse(id, username, "", "", "0", 0, "M", 1, 100, 0, 0.0, 100),
+                User.create().copy(id = id, username = username).profile(),
                 listOf(cookie()),
             ))
         }
@@ -352,9 +353,11 @@ class LocalModeCoordinatorTest {
     @Test fun `cancelled background exit unlocks favorites and keeps local mode`() = runTest {
         val f = fixture()
         f.repository.loginBarrier = CompletableDeferred()
-        val exit = async { f.coordinator.exitLocalMode() }
+        val stages = mutableListOf<String>()
+        val exit = async { f.coordinator.exitLocalModeForAccount(7) { stages += it } }
         runCurrent()
         assertTrue(f.operationGate.isTransitioning())
+        assertEquals(listOf("正在准备同步", "正在重新登录"), stages)
 
         exit.cancelAndJoin()
 
@@ -362,12 +365,71 @@ class LocalModeCoordinatorTest {
         assertTrue(f.coordinator.isLocalMode)
     }
 
+    @Test fun `only the current local account can schedule a durable exit`() = runTest {
+        val f = fixture()
+        val accounts = mutableListOf<Int>()
+        val scheduler = com.par9uet.jm.core.model.LocalModeExitScheduler { accounts.add(it) }
+        assertTrue(f.coordinator.requestExit(scheduler))
+        f.userManager.login("B", "pw")
+        assertFalse(f.coordinator.requestExit(scheduler))
+        assertEquals(listOf(7), accounts)
+    }
+
+    @Test fun `automatic exit checks on resume and each minute without canceling an active sync on pause`() = runTest {
+        val f = fixture()
+        val resumed = MutableStateFlow(false)
+        val start = LocalDateTime.of(2026, 9, 24, 5, 58)
+            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val checks = mutableListOf<Long>()
+        val barrier = CompletableDeferred<Unit>()
+        f.repository.loginBarrier = barrier
+        backgroundScope.launch {
+            f.coordinator.monitorAutomaticExit(resumed) {
+                checks += testScheduler.currentTime
+                start + testScheduler.currentTime
+            }
+        }
+        advanceTimeBy(60_000)
+        assertTrue(checks.isEmpty())
+        resumed.value = true
+        runCurrent()
+        assertEquals(listOf(60_000L), checks)
+        assertEquals(0, f.repository.logins)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(1, f.repository.logins)
+        advanceTimeBy(120_000)
+        resumed.value = false
+        runCurrent()
+        barrier.complete(Unit)
+        runCurrent()
+        assertEquals(1, f.refreshes())
+        assertFalse(f.coordinator.isLocalMode)
+        resumed.value = true
+        advanceTimeBy(120_000)
+        assertEquals(listOf(60_000L, 120_000L), checks)
+    }
+
     @Test fun `background exit is bound to the account that requested it`() = runTest {
         val f = fixture()
-        f.coordinator.exitLocalModeForAccount(8)
+        for (id in listOf(0, 8)) {
+            val outcome = f.coordinator.exitLocalModeForAccount(id) { error("stale work started") }
+            assertEquals(LocalModeExitOutcome.ACCOUNT_CHANGED, outcome)
+        }
         assertTrue(f.coordinator.isLocalMode)
         assertEquals(0, f.repository.logins)
         assertFalse(f.operationGate.isTransitioning())
+    }
+
+    @Test fun `background exit reports the final mode only to its original account`() = runTest {
+        val failed = fixture(failRefresh = true)
+        assertEquals(LocalModeExitOutcome.FAILED, failed.coordinator.exitLocalModeForAccount(7))
+        val switched = fixture(afterRefresh = { it.login("B", "pw") })
+        assertEquals(LocalModeExitOutcome.ACCOUNT_CHANGED, switched.coordinator.exitLocalModeForAccount(7))
+        assertTrue(7 in switched.mode.localModeAccountIds.value)
+        val completed = fixture()
+        assertEquals(LocalModeExitOutcome.COMPLETED, completed.coordinator.exitLocalModeForAccount(7))
+        assertFalse(completed.coordinator.isLocalMode)
     }
 
     @Test fun `off peak retry starts at six and respects cooldown`() = runTest {

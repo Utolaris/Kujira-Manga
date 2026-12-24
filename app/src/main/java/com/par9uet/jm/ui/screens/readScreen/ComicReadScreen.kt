@@ -11,6 +11,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,8 @@ import androidx.compose.foundation.combinedClickable
 import com.par9uet.jm.ui.interaction.motionEnabled
 import com.par9uet.jm.ui.interaction.rememberFavoritePulse
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import com.par9uet.jm.ui.screens.ImageSourceDialog
 import androidx.compose.foundation.layout.widthIn
 import com.par9uet.jm.ui.components.MotionButton as Button
 import androidx.compose.material3.Checkbox
@@ -51,6 +55,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.par9uet.jm.ui.viewModel.ImageSourceViewModel
+import org.koin.compose.viewmodel.koinActivityViewModel
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -511,6 +517,10 @@ fun ComicReadScreen(
                                     }
                                 }
                             },
+                            onImageSource = {
+                                comicReadViewModel.hideToolBar()
+                                activeDialog = ReadPanelDialog.ImageSource
+                            },
                             onChapterJump = {
                                 if (readableChapters.isNotEmpty()) {
                                     comicReadViewModel.hideToolBar()
@@ -568,6 +578,10 @@ fun ComicReadScreen(
                 )
             }
             when (activeDialog) {
+                ReadPanelDialog.ImageSource -> {
+                    val sources: ImageSourceViewModel = koinActivityViewModel()
+                    ImageSourceDialog(sources) { activeDialog = null }
+                }
                 ReadPanelDialog.Cache -> {
                     val currentComic = comic
                     if (currentComic != null) {
@@ -618,6 +632,7 @@ fun ComicReadScreen(
 }
 
 private enum class ReadPanelDialog {
+    ImageSource,
     Cache,
     Chapter
 }
@@ -752,6 +767,7 @@ private fun ReadSideBar(
     onToggleCollect: () -> Unit,
     onChooseFavoriteFolder: () -> Unit,
     onCache: () -> Unit,
+    onImageSource: () -> Unit,
     onChapterJump: () -> Unit,
 ) {
     GlassSurface(
@@ -763,6 +779,7 @@ private fun ReadSideBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -783,6 +800,9 @@ private fun ReadSideBar(
                 enabled = !localOnly && comic != null,
                 onClick = onCache
             )
+            if (!localOnly) {
+                ReadSideBarAction(icon = Icons.Default.Image, label = "图源", onClick = onImageSource)
+            }
             ReadSideBarAction(
                 icon = Icons.AutoMirrored.Filled.MenuBook,
                 label = "章节",

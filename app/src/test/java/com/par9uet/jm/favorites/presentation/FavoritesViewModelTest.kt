@@ -221,7 +221,11 @@ class FavoritesViewModelTest {
         val environment = environment(
             mode = com.par9uet.jm.favorites.localModeFor(42),
             pending = com.par9uet.jm.favorites.model.PendingFavoriteChanges { count },
-            exit = com.par9uet.jm.core.model.LocalModeExitScheduler { requests++; true },
+            exit = com.par9uet.jm.core.model.LocalModeExitScheduler { owner ->
+                assertEquals(42, owner)
+                requests++
+                true
+            },
         )
         runCurrent()
         assertTrue(environment.viewModel.uiState.value.isLocalMode)

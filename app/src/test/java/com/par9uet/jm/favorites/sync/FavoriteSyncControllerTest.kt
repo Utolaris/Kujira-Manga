@@ -10,7 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertTrue
-import com.par9uet.jm.favorites.data.FAVORITE_SCOPE_ALL
+import com.par9uet.jm.favorites.model.FAVORITE_SCOPE_ALL
 import com.par9uet.jm.favorites.model.FavoriteSyncProgress
 import com.par9uet.jm.favorites.model.FavoriteSyncReport
 import kotlinx.coroutines.launch

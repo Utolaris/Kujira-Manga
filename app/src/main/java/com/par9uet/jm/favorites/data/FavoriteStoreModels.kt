@@ -1,5 +1,5 @@
 package com.par9uet.jm.favorites.data
-const val FAVORITE_SCOPE_ALL = 0
+
 const val FAVORITE_TERM_TAG = "tag"
 const val FAVORITE_TERM_AUTHOR = "author"
 

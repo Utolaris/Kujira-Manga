@@ -22,7 +22,8 @@ ksp = "2.3.12"
 room = "2.8.5"
 workRuntimeKtx = "2.11.2"
 desugarJdkLibs = "2.1.5"
-jmcomicApiJava = "1.1.8"
+# 上游自 1.1.12 起以 v 前缀发布，Maven 坐标为 io.github.jukomu:*:v2.0.0。
+jmcomicApiJava = "v2.0.0"
 jsoup = "1.23.1"
 
 [libraries]

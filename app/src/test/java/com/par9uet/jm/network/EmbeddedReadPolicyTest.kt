@@ -57,37 +57,12 @@ class EmbeddedReadPolicyTest {
     }
 
     @Test
-    fun `only shared sessions use the fallback pool even when no domains are pinned yet`() {
-        val active = listOf("active.test")
-        val candidate = contentApiDomains(null, active, "login.test")
-        assertEquals(setOf("active.test", "login.test"), candidate)
-        val shared = contentApiDomains(emptyList(), active)
-        assertEquals("active.test", shared.first())
-        assertEquals(true, shared.size > active.size)
-    }
-
-    @Test
-    fun sessionReadsRetryOnlyOnHostsThatReceiveAuthHeaders() {
-        val trusted = setOf("primary.test", "backup.test")
-        val active = listOf("primary.test")
-        fun candidates(path: String): Set<String> {
-            val url = Request.Builder().url("https://primary.test$path").build().url
-            return readRetryDomains(url, trusted, active)
-        }
-        for (path in listOf("/favorite", "/favorite_folder/?page=1", "/watch_list")) {
-            assertEquals(trusted, candidates(path))
-        }
-        assertEquals(contentApiDomains(trusted, active), candidates("/chapter"))
-    }
-
-    @Test
-    fun `status and path determine whether a retry can switch hosts`() {
+    fun transientFailuresRetryOnlyOnTheOriginalHost() {
         fun attempts(status: Int, path: String = "/album"): List<Request> {
             val seen = mutableListOf<Request>()
             val client = OkHttpClient.Builder()
                 .addInterceptor(IdempotentReadRetryInterceptor(
                     backoffScheduleMs = longArrayOf(),
-                    alternateHostsProvider = { listOf("backup.test") },
                 ))
                 .addInterceptor { chain ->
                     seen += chain.request()
@@ -106,7 +81,11 @@ class EmbeddedReadPolicyTest {
         assertEquals(1, attempts(401).size)
         for (status in listOf(403, 429, 500)) assertEquals(1, attempts(status).size)
         assertEquals("active.test", attempts(502, "/login")[1].url.host)
-        assertEquals("backup.test", attempts(502)[1].url.host)
+        for (path in listOf("/album", "/forum", "/favorite", "/watch_list", "/chapter", "/promote")) {
+            for (status in listOf(421, 502, 503, 504)) {
+                assertEquals(listOf("active.test", "active.test"), attempts(status, path).map { it.url.host })
+            }
+        }
         assertEquals("close", attempts(421)[1].header("Connection"))
     }
 }

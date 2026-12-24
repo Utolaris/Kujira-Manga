@@ -2,12 +2,11 @@ package com.par9uet.jm.favorites.sync
 
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
-import com.par9uet.jm.favorites.data.FAVORITE_SCOPE_ALL
-import com.par9uet.jm.favorites.data.causeChainText
-import com.par9uet.jm.favorites.data.toFavoriteSyncError
+import com.par9uet.jm.favorites.model.FAVORITE_SCOPE_ALL
+import com.par9uet.jm.utils.causeChainText
+import com.par9uet.jm.favorites.usecase.syncWithRecovery
 import com.par9uet.jm.favorites.model.FavoriteSyncUiState
 import com.par9uet.jm.core.network.NetWorkResult
-import com.par9uet.jm.core.network.withAuthenticationRecovery
 import com.par9uet.jm.favorites.model.FavoriteSyncProgress
 import com.par9uet.jm.favorites.model.FavoriteSyncReport
 import com.par9uet.jm.utils.logError
@@ -35,7 +34,7 @@ enum class FavoriteSyncRequestKind {
 interface FavoriteSyncRequester {
     val state: StateFlow<FavoriteSyncUiState>
 
-    fun request(kind: FavoriteSyncRequestKind, folderId: Int = 0)
+    fun request(kind: FavoriteSyncRequestKind, folderId: Int = FAVORITE_SCOPE_ALL)
 
     /** Starts a full cache build for an account that has never completed one. */
     suspend fun initializeForLogin()
@@ -211,20 +210,13 @@ class FavoriteSyncController(
                         }
                     }
                 }
-                val result = withAuthenticationRecovery(
-                    isCurrent = { session.isCurrent(snapshot) },
-                    recover = { session.recoverExpiredSession(snapshot) },
-                ) {
+                val result = syncWithRecovery(session, snapshot) {
                     syncOperation(snapshot, folderId, force, onProgress)
                 }
                 when (result) {
                     is NetWorkResult.Success -> succeeded = true
                     is NetWorkResult.Error -> failure = result
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                failure = error.toFavoriteSyncError()
             } finally {
                 synchronized(lock) {
                     if (isCurrentRequest(snapshot, generation)) {

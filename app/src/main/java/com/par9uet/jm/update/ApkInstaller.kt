@@ -5,11 +5,6 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import java.io.File
 
-interface AppUpdateInstaller {
-    fun isAvailable(savedPath: String): Boolean
-    fun install(savedPath: String)
-}
-
 class ApkInstaller(private val context: Context) : AppUpdateInstaller {
     override fun isAvailable(savedPath: String): Boolean = savedPath.isNotEmpty() && File(savedPath).isFile
 

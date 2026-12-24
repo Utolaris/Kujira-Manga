@@ -62,7 +62,7 @@ import com.par9uet.jm.ui.models.ListPositionKeyHome
 import com.par9uet.jm.ui.interaction.rememberPullDownActionState
 import com.par9uet.jm.ui.interaction.rememberRestoringGridState
 import com.par9uet.jm.ui.viewModel.HomeViewModel
-import com.par9uet.jm.contentfilter.filterBlockedTags
+import com.par9uet.jm.ui.viewModel.visibleGridComics
 import org.koin.compose.viewmodel.koinActivityViewModel
 
 private const val TEXT_SEARCH = "\u641c\u7d22"
@@ -131,7 +131,7 @@ internal fun HomeScreen(
     val showSkeleton = homeState.categories.isEmpty() || selectedCategoryId == null
     val currentContent = selectedState?.content.orEmpty()
     val comicList = remember(currentContent, blockedTags) {
-        currentContent.filterBlockedTags(blockedTags).distinctBy { it.id }
+        visibleGridComics(currentContent, blockedTags)
     }
     // 位置记录：从首页进入漫画再返回时维持原位置。按分类隔离 —— 换分类 = 新位置。
     val gridState = rememberRestoringGridState(

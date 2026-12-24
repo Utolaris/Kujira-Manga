@@ -1,11 +1,11 @@
 package com.par9uet.jm.retrofit
 
 import com.par9uet.jm.network.apiTraffic
+import okhttp3.Interceptor
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.network.applyAppHttpDefaults
 import com.par9uet.jm.network.applyHttpLogging
 import com.par9uet.jm.retrofit.converter.ResponseConverterFactory
-import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
 import com.par9uet.jm.retrofit.interceptor.ToastInterceptor
 import com.par9uet.jm.retrofit.interceptor.TokenInterceptor
 import java.util.concurrent.TimeUnit
@@ -18,7 +18,7 @@ import retrofit2.Retrofit
 
 /** Both public endpoints are GET requests returning encrypted ResponseWrapper payloads. */
 internal fun createPublicRetrofit(
-    baseUrlInterceptor: BaseUrlInterceptor,
+    route: List<Interceptor>,
     toastManager: ToastManager,
     dns: Dns,
     connectionPool: ConnectionPool = ConnectionPool(5, 60, TimeUnit.SECONDS),
@@ -35,15 +35,16 @@ internal fun createPublicRetrofit(
             callSeconds = 25,
         )
         .addInterceptor(ToastInterceptor(toastManager))
-        .addInterceptor(baseUrlInterceptor)
         .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .apply { route.forEach { addInterceptor(it) } }
         .addInterceptor(apiTraffic)
         .addInterceptor(TokenInterceptor())
         .applyHttpLogging()
         .cookieJar(CookieJar.NO_COOKIES)
         .build()
     return Retrofit.Builder()
-        .baseUrl("https://placeholder.com/") // Replaced by BaseUrlInterceptor on every attempt.
+        .baseUrl("https://placeholder.com/")
         .client(client)
         .addConverterFactory(ResponseConverterFactory(toastManager))
         .build()

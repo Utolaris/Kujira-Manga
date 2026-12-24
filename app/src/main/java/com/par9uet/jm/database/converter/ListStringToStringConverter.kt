@@ -1,14 +1,14 @@
 package com.par9uet.jm.database.converter
 
 import androidx.room.TypeConverter
-import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.Strictness
 import com.google.gson.reflect.TypeToken
 import com.par9uet.jm.database.model.DownloadStatus
-import org.koin.core.component.KoinComponent
-import org.koin.core.component.inject
 
-class ListStringToStringConverter : KoinComponent {
-    private val gson: Gson by inject()
+class ListStringToStringConverter {
+    private val gson = GsonBuilder().setStrictness(Strictness.LENIENT).serializeNulls().create()
+    private val listType = object : TypeToken<List<String>>() {}.type
 
     @TypeConverter
     fun fromList(list: List<String>): String {
@@ -17,7 +17,6 @@ class ListStringToStringConverter : KoinComponent {
 
     @TypeConverter
     fun toList(value: String): List<String> {
-        val listType = object : TypeToken<List<String>>() {}.type
         return gson.fromJson(value, listType) ?: emptyList()
     }
 

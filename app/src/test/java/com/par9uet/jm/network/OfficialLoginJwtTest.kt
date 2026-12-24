@@ -13,8 +13,17 @@ class OfficialLoginJwtTest {
         val encrypted = encryptOfficialResponse(payload, timestamp)
         val envelope = JsonParser.parseString("{\"code\":200,\"data\":\"$encrypted\"}").asJsonObject
 
-        assertEquals("jwt-value", officialLoginJwt(envelope, "$timestamp,2.1.8"))
+        assertEquals("jwt-value", officialLoginJwt(envelope, "$timestamp,2.1.15"))
         assertNull(officialLoginJwt(envelope, null))
+    }
+
+    @Test fun `extracts JWT when server uses the fallback response salt`() {
+        val timestamp = "1700000000"
+        val payload = "{\"uid\":7,\"s\":\"session\",\"jwttoken\":\"jwt-value\"}"
+        val encrypted = encryptOfficialResponse(payload, timestamp, com.par9uet.jm.core.network.OfficialApiSignature.FALLBACK_SECRET)
+        val envelope = JsonParser.parseString("{\"code\":200,\"data\":\"$encrypted\"}").asJsonObject
+
+        assertEquals("jwt-value", officialLoginJwt(envelope, "$timestamp,2.1.15"))
     }
 
     @Test fun `does not use token from rejected login`() {

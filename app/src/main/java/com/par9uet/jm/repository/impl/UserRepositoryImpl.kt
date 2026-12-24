@@ -16,7 +16,7 @@ import com.par9uet.jm.core.network.AuthFailure
 import com.par9uet.jm.core.network.AuthAttemptOrigin
 import com.par9uet.jm.utils.log
 import com.par9uet.jm.utils.logError
-import com.par9uet.jm.retrofit.model.LoginResponse
+import com.par9uet.jm.core.model.UserProfile
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.map
 import com.par9uet.jm.retrofit.model.UserHistoryComicListResponse
@@ -27,20 +27,13 @@ import io.github.jukomu.jmcomic.api.model.JmAlbumMeta
 import io.github.jukomu.jmcomic.api.model.JmCategoryMeta
 import io.github.jukomu.jmcomic.api.model.JmComment
 import com.google.gson.JsonParser
-import com.par9uet.jm.network.decryptOfficialObject
-import com.par9uet.jm.network.signOfficialApi
 import io.github.jukomu.jmcomic.api.exception.ResponseException
 import io.github.jukomu.jmcomic.api.model.JmDailyCheckInRecordItem
 import io.github.jukomu.jmcomic.api.model.JmDailyCheckInStatus
 import io.github.jukomu.jmcomic.api.model.JmUserInfo
-import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
-import io.github.jukomu.jmcomic.core.constant.JmConstants
 import kotlinx.coroutines.CancellationException
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
-import okhttp3.MultipartBody
-import okhttp3.Request
 import com.par9uet.jm.core.network.trafficPause
 import java.io.IOException
 import java.net.ConnectException
@@ -87,14 +80,14 @@ class UserRepositoryImpl(
                 when (val result = embeddedClientManager.verifyCandidate(username, password, origin)) {
                     is EmbeddedClientManager.EmbeddedLoginResult.Success -> {
                         val candidate = CandidateSession(
-                            loginResponse = result.userInfo.toLoginResponse(),
+                            profile = result.userInfo.toProfile(),
                             embeddedCookies = result.sessionCookies,
                             jwtToken = result.jwtToken,
                         )
                         log(
                             LoginSessionGate.TAG,
-                            "authenticateCandidate SUCCESS origin=$origin uid=${candidate.loginResponse.uid} " +
-                                "username=${candidate.loginResponse.username} " +
+                            "authenticateCandidate SUCCESS origin=$origin uid=${candidate.profile.id} " +
+                                "username=${candidate.profile.username} " +
                                 "cookieNames=${LoginSessionGate.cookieNames(candidate.embeddedCookies)}",
                         )
                         LoginSessionGate.validateCandidate(candidate)?.let { gateError ->
@@ -143,7 +136,7 @@ class UserRepositoryImpl(
         return embeddedClientManager.activateCandidateSession(
             cookies = verified.embeddedCookies,
             jwtToken = verified.jwtToken,
-            username = verified.loginResponse.username,
+            username = verified.profile.username,
             identity = identity,
         )
     }
@@ -229,7 +222,18 @@ class UserRepositoryImpl(
         return safeEmbeddedCall("内置 API 签到失败") {
             requireNotNull(
                 authenticatedEmbeddedClient.withClient { client ->
-                    executeDailyCheckIn(client, userId.toString(), dailyId.toString())
+                    try {
+                        val result = client.doDailyCheckin(userId.toString(), dailyId)
+                        ActionResult(isSuccess = true, message = result.msg.ifBlank { "签到成功" })
+                    } catch (error: ResponseException) {
+                        val message = error.message.orEmpty()
+                            .removePrefix("签到失败:").removePrefix("签到失败：").trim()
+                        if (isAlreadySignedInMessage(message)) {
+                            ActionResult(isSuccess = false, message = message)
+                        } else {
+                            throw error
+                        }
+                    }
                 }
             )
         }
@@ -275,22 +279,18 @@ class UserRepositoryImpl(
         )
     }
 
-    private fun JmUserInfo.toLoginResponse(): LoginResponse {
-        return LoginResponse(
-            uid = uid.toIntOrNull() ?: 0,
-            username = username,
-            email = email,
-            photo = avatarUrl,
-            coin = coin.toString(),
-            album_favorites = albumFavorites,
-            level_name = levelName,
-            level = level,
-            nextLevelExp = nextLevelExp.toInt(),
-            exp = currentExp.toInt(),
-            expPercent = expPercent,
-            album_favorites_max = maxAlbumFavorites,
-        )
-    }
+    private fun JmUserInfo.toProfile() = UserProfile(
+        id = uid.toIntOrNull() ?: 0,
+        username = username,
+        avatar = avatarUrl,
+        level = level,
+        levelName = levelName,
+        currentLevelExp = currentExp.toInt(),
+        nextLevelExp = nextLevelExp.toInt(),
+        currentCollectCount = albumFavorites,
+        maxCollectCount = maxAlbumFavorites,
+        jCoin = coin,
+    )
 
     /** 内置 API 的签到状态直接映射成 `core.model.SignInData`，避免映射规则分两处维护。 */
     private fun JmDailyCheckInStatus.toSignInData(): SignInData {
@@ -360,91 +360,4 @@ internal fun isExplicitSignInFailureMessage(message: String): Boolean {
         message.contains("未登錄") ||
         message.contains("请先登录") ||
         message.contains("請先登錄")
-}
-
-internal fun parseDailyCheckInActionResult(decodedJson: String): ActionResult {
-    val obj = runCatching { JsonParser.parseString(decodedJson).asJsonObject }.getOrNull()
-        ?: throw ResponseException("签到响应格式无效", 200)
-    val msg = obj.get("msg")?.takeUnless { it.isJsonNull }?.asString.orEmpty().trim()
-    val statusElement = obj.get("status")?.takeUnless { it.isJsonNull }
-    val explicitFailureStatus = statusElement?.isJsonPrimitive == true && (
-        (statusElement.asJsonPrimitive.isBoolean && !statusElement.asBoolean) ||
-            statusElement.asString.equals("false", ignoreCase = true) ||
-            statusElement.asString.equals("fail", ignoreCase = true) ||
-            statusElement.asString.equals("error", ignoreCase = true) ||
-            statusElement.asString == "0"
-        )
-    if (isAlreadySignedInMessage(msg)) {
-        return ActionResult(isSuccess = false, message = msg)
-    }
-    if (explicitFailureStatus || isExplicitSignInFailureMessage(msg)) {
-        throw ResponseException(msg.ifBlank { "签到失败" }, 200)
-    }
-    val hasValidReward = listOf("coin", "exp").any { key ->
-        val reward = obj.get(key)?.takeUnless { it.isJsonNull } ?: return@any false
-        reward.isJsonPrimitive && reward.asString.trim().isNotEmpty()
-    }
-    val hasExplicitSuccessSignal = msg.contains("成功") ||
-        (statusElement?.isJsonPrimitive == true && (
-            (statusElement.asJsonPrimitive.isBoolean && statusElement.asBoolean) ||
-                statusElement.asString.equals("true", ignoreCase = true) ||
-                statusElement.asString.equals("ok", ignoreCase = true) ||
-                statusElement.asString.equals("success", ignoreCase = true) ||
-                statusElement.asString == "1"
-            )) ||
-        hasValidReward
-    if (!hasExplicitSuccessSignal) {
-        throw ResponseException(msg.ifBlank { "签到结果未确认" }, 200)
-    }
-    return ActionResult(isSuccess = true, message = msg.ifBlank { "签到成功" })
-}
-
-internal fun parseDailyCheckInEnvelope(
-    responseText: String,
-    timestamp: String,
-    httpCode: Int,
-): ActionResult {
-    val envelope = runCatching { JsonParser.parseString(responseText).asJsonObject }.getOrNull()
-        ?: throw ResponseException("HTTP $httpCode, error message: $responseText", httpCode)
-    val code = envelope.get("code")?.takeUnless { it.isJsonNull }?.asInt
-    if (code != 200) {
-        throw ResponseException("HTTP $httpCode, error message: $responseText", httpCode)
-    }
-    val dataElement = envelope.get("data")?.takeUnless { it.isJsonNull }
-        ?: throw ResponseException("签到响应缺少 data 字段", httpCode)
-    if (dataElement.isJsonObject) {
-        return parseDailyCheckInActionResult(dataElement.toString())
-    }
-    val encoded = dataElement.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
-    if (encoded.isBlank()) {
-        throw ResponseException("签到响应 data 为空", httpCode)
-    }
-    val decoded = decryptOfficialObject(encoded, timestamp)
-        ?: throw ResponseException("签到响应解密失败", httpCode)
-    return parseDailyCheckInActionResult(decoded)
-}
-
-private fun executeDailyCheckIn(
-    client: JmApiClient,
-    userId: String,
-    dailyId: String,
-): ActionResult {
-    val url = HttpUrl.Builder()
-        .scheme("https")
-        .host(JmConstants.PLACEHOLDER_HOST)
-        .addPathSegment("daily_chk")
-        .build()
-    val timestamp = (System.currentTimeMillis() / 1000).toString()
-    val body = MultipartBody.Builder()
-        .setType(MultipartBody.FORM)
-        .addFormDataPart("user_id", userId)
-        .addFormDataPart("daily_id", dailyId)
-        .build()
-    val request = Request.Builder()
-        .url(url)
-        .signOfficialApi(timestamp)
-        .post(body)
-        .build()
-    val response = client.executeRequest(request)
-    return parseDailyCheckInEnvelope(response.text, timestamp, response.httpCode)
 }

@@ -1,6 +1,5 @@
 package com.par9uet.jm.reader
 
-import com.par9uet.jm.core.network.TrafficPaused
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -8,20 +7,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
@@ -37,33 +30,16 @@ internal data class ReaderRemoteAttempt(
     val file: File,
 )
 
-internal enum class ReaderRemoteCandidate {
-    SINGLE,
-    PRIMARY,
-    SECONDARY,
-}
-
 internal interface ReaderRemoteObserver {
-    fun onRequestStarted(url: String, candidate: ReaderRemoteCandidate, call: Call) = Unit
+    fun onRequestStarted(url: String, call: Call) = Unit
     fun onResponseHeaders(
         url: String,
-        candidate: ReaderRemoteCandidate,
         elapsedMillis: Long,
         httpCode: Int,
     ) = Unit
-    fun onRequestFailed(
-        url: String,
-        candidate: ReaderRemoteCandidate,
-        error: Throwable? = null,
-    ) = Unit
-    fun onHedgeSecondaryStarted() = Unit
-    fun onHedgeLoserCanceled() = Unit
 }
 
-/**
- * Opens hedged candidates only through response headers. The winner alone gets a temporary file
- * and reads a response body; every opened response owns its network permit until closed.
- */
+/** Each GET owns one network permit until its response body closes. */
 internal class ReaderRemoteFetcher(
     private val client: OkHttpClient,
     private val createTemporary: suspend () -> File,
@@ -80,80 +56,13 @@ internal class ReaderRemoteFetcher(
         url: String,
         acquirePermit: suspend () -> ReaderNetworkPermit,
         shouldPreempt: () -> Boolean,
-    ): Result<ReaderRemoteAttempt> = fetchCandidate(
-        url = url,
-        candidate = ReaderRemoteCandidate.SINGLE,
-        acquirePermit = acquirePermit,
-        shouldPreempt = shouldPreempt,
-    )
-
-    suspend fun fetchHedged(
-        primaryUrl: String,
-        secondaryUrl: String,
-        delayMillis: Long,
-        acquirePermit: suspend () -> ReaderNetworkPermit,
-        shouldPreempt: () -> Boolean,
-    ): ReaderRemoteAttempt = supervisorScope {
-        val hedge = coroutineContext.job
-        fun open(url: String, candidate: ReaderRemoteCandidate) = async {
-            openCandidate(url, candidate, acquirePermit, shouldPreempt).onSuccess { opened ->
-                // Cancellation can discard an async result before select/await takes ownership.
-                // The race outlives both children; close is idempotent after a normal read.
-                hedge.invokeOnCompletion { opened.close() }
-            }
-        }
-        val primary = open(primaryUrl, ReaderRemoteCandidate.PRIMARY)
-        val earlyPrimary = if (delayMillis > 0L) {
-            withTimeoutOrNull(delayMillis) { primary.await() }
-        } else {
-            null
-        }
-        if (earlyPrimary != null) {
-            earlyPrimary.exceptionOrNull()?.let { if (it is TrafficPaused) throw it }
-            earlyPrimary.getOrNull()?.let { opened ->
-                readOpened(opened, shouldPreempt).getOrNull()?.let { return@supervisorScope it }
-            }
-            return@supervisorScope fetchCandidate(
-                url = secondaryUrl,
-                candidate = ReaderRemoteCandidate.SECONDARY,
-                acquirePermit = acquirePermit,
-                shouldPreempt = shouldPreempt,
-            ).getOrThrow()
-        }
-
-        val secondary = open(secondaryUrl, ReaderRemoteCandidate.SECONDARY)
-        val first = select<OpenedSelection> {
-            primary.onAwait { OpenedSelection(it, secondary, secondaryUrl, ReaderRemoteCandidate.SECONDARY) }
-            secondary.onAwait { OpenedSelection(it, primary, primaryUrl, ReaderRemoteCandidate.PRIMARY) }
-        }
-        val opened = first.result.getOrElse {
-            // The other request still owns its permit and can finish normally.
-            return@supervisorScope readOpened(first.other.await().getOrThrow(), shouldPreempt).getOrThrow()
-        }
-        cancelOpenedLoser(first.other)
-        readOpened(opened, shouldPreempt).getOrNull()?.let { return@supervisorScope it }
-        // Headers succeeded but the body failed. The other call was closed, so reopen it.
-        fetchCandidate(
-            url = first.otherUrl,
-            candidate = first.otherCandidate,
-            acquirePermit = acquirePermit,
-            shouldPreempt = shouldPreempt,
-        ).getOrThrow()
-    }
-
-    private suspend fun fetchCandidate(
-        url: String,
-        candidate: ReaderRemoteCandidate,
-        acquirePermit: suspend () -> ReaderNetworkPermit,
-        shouldPreempt: () -> Boolean,
     ): Result<ReaderRemoteAttempt> {
-        val opened = openCandidate(url, candidate, acquirePermit, shouldPreempt)
+        val opened = openCandidate(url, acquirePermit, shouldPreempt)
         return readOpened(opened.getOrElse { return Result.failure(it) }, shouldPreempt)
     }
 
     private suspend fun openCandidate(
         url: String,
-        candidate: ReaderRemoteCandidate,
         acquirePermit: suspend () -> ReaderNetworkPermit,
         shouldPreempt: () -> Boolean,
     ): Result<ReaderOpenedRemote> {
@@ -166,13 +75,10 @@ internal class ReaderRemoteFetcher(
             val startedAt = clockMillis()
             call = client.newCall(imageRequest(url, permit.foreground))
             response = awaitResponse(call, shouldPreempt) {
-                observer.onRequestStarted(url, candidate, call)
-                if (candidate == ReaderRemoteCandidate.SECONDARY) {
-                    observer.onHedgeSecondaryStarted()
-                }
+                observer.onRequestStarted(url, call)
             }
             val headersMillis = (clockMillis() - startedAt).coerceAtLeast(0L)
-            observer.onResponseHeaders(url, candidate, headersMillis, response.code)
+            observer.onResponseHeaders(url, headersMillis, response.code)
             if (!response.isSuccessful) {
                 throw ReaderImageException("HTTP ${response.code}", httpCode = response.code)
             }
@@ -183,8 +89,6 @@ internal class ReaderRemoteFetcher(
                 throw ReaderImageException("图片过大")
             }
             val opened = ReaderOpenedRemote(
-                url = url,
-                candidate = candidate,
                 call = call,
                 response = response,
                 permit = permit,
@@ -203,11 +107,6 @@ internal class ReaderRemoteFetcher(
             throw error
         } catch (error: Throwable) {
             call?.cancel()
-            observer.onRequestFailed(
-                url,
-                candidate,
-                error,
-            )
             Result.failure(error)
         } finally {
             response?.close()
@@ -271,11 +170,6 @@ internal class ReaderRemoteFetcher(
             throw error
         } catch (error: Throwable) {
             opened.close()
-            observer.onRequestFailed(
-                opened.url,
-                opened.candidate,
-                error,
-            )
             return Result.failure(error)
         }
         val preempted = AtomicBoolean(false)
@@ -317,11 +211,6 @@ internal class ReaderRemoteFetcher(
             if (preempted.get()) {
                 throw ReaderBackgroundPreempted()
             }
-            observer.onRequestFailed(
-                opened.url,
-                opened.candidate,
-                error,
-            )
             Result.failure(error)
         } finally {
             opened.close()
@@ -357,40 +246,15 @@ internal class ReaderRemoteFetcher(
         if (total == 0L) throw ReaderImageException("图片响应为空")
     }
 
-    private suspend fun cancelOpenedLoser(
-        loser: Deferred<Result<ReaderOpenedRemote>>,
-    ) {
-        val wasActive = !loser.isCompleted
-        loser.cancel()
-        val discarded = try {
-            loser.await().getOrNull()
-        } catch (error: CancellationException) {
-            if (!currentCoroutineContext().isActive) throw error
-            null
-        }
-        discarded?.cancelAndClose()
-        if (wasActive || discarded != null) observer.onHedgeLoserCanceled()
-    }
-
     private fun imageRequest(url: String, foreground: Boolean): Request = Request.Builder()
         .tag(TrafficPriority::class.java, if (foreground) TrafficPriority.INTERACTIVE else TrafficPriority.BACKGROUND)
         .url(url)
         .get()
         .header("Accept", "image/webp,image/*,*/*;q=0.8")
-        .header("X-Requested-With", "com.JMComic3.app")
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
         .build()
 
-    private data class OpenedSelection(
-        val result: Result<ReaderOpenedRemote>,
-        val other: Deferred<Result<ReaderOpenedRemote>>,
-        val otherUrl: String,
-        val otherCandidate: ReaderRemoteCandidate,
-    )
-
     private class ReaderOpenedRemote(
-        val url: String,
-        val candidate: ReaderRemoteCandidate,
         val call: Call,
         val response: Response,
         private val permit: ReaderNetworkPermit,

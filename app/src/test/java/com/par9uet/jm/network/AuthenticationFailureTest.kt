@@ -20,6 +20,9 @@ class AuthenticationFailureTest {
         val body = "Request failed with code: 200, error message: {\"code\":401,\"errorMsg\":\"rejected\"}"
         assertTrue(ResponseException(body, 200).isAuthenticationFailure())
         assertFalse(ResponseException(body, 503).isAuthenticationFailure())
+        // Upstream 2.0.0 loginRequired() uses this exact protocol message with the HTTP status.
+        assertTrue(ResponseException("請先登入會員（登录状态无效，请重新登录）", 200).isAuthenticationFailure())
+        assertTrue(ResponseException("請先登入會員（登录状态无效，请重新登录）", 401).isAuthenticationFailure())
     }
 
     @Test

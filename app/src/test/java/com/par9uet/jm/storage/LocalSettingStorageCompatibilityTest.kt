@@ -99,13 +99,14 @@ class LocalSettingStorageCompatibilityTest {
     fun `candidate catalogs come from code not from old json`() {
         assertEquals(listOf("auto", "light", "dark"), AVAILABLE_THEMES)
         assertFalse(AVAILABLE_THEMES.contains("legacy-theme"))
-        // Official Server domains remain the static catalog.
+        // Upstream JmConstants.DEFAULT_API_DOMAINS remains the static catalog.
         assertEquals(
             listOf(
-                "https://www.cdnbtd.cc",
-                "https://www.cdnutc.cc",
                 "https://www.cdngwc.net",
+                "https://www.cdnutc.cc",
+                "https://www.cdnutc.club",
                 "https://www.cdngwc.club",
+                "https://www.cdnutc.me",
             ),
             AVAILABLE_APIS,
         )

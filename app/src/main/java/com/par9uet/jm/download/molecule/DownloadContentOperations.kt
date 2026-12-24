@@ -1,10 +1,8 @@
 package com.par9uet.jm.download.molecule
 
 import androidx.core.graphics.drawable.toBitmap
-import coil.decode.DataSource
 import coil.request.ErrorResult
 import coil.request.SuccessResult
-import com.par9uet.jm.BuildConfig
 import com.par9uet.jm.coil.CoverImageHostResolver
 import com.par9uet.jm.coil.jmCoverCacheKey
 import com.par9uet.jm.data.models.ComicPicImageState
@@ -16,14 +14,11 @@ import com.par9uet.jm.database.model.UpdateComicZipPath
 import com.par9uet.jm.download.atom.DownloadContentStorage
 import com.par9uet.jm.download.atom.DownloadCoverImages
 import com.par9uet.jm.download.atom.DownloadPageDecoder
-import com.par9uet.jm.image.ImageHostFailureKind
-import com.par9uet.jm.image.classifyImageHostFailure
 import com.par9uet.jm.image.cancellationExceptionOrNull
 import com.par9uet.jm.image.isCancellation
 import com.par9uet.jm.repository.ComicRepository
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.utils.DownloadSpeedTracker
-import com.par9uet.jm.utils.log
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -50,40 +45,16 @@ class DeviceDownloadContentOperations(
     override suspend fun downloadCover(downloadTask: DownloadComic, coverOwnerId: Int, remoteHost: String): String {
         return withContext(Dispatchers.IO) {
             val cacheKey = jmCoverCacheKey(coverOwnerId)
-            val candidates = coverImageHostResolver.coverUrls(
-                comicId = coverOwnerId,
-                remoteHost = remoteHost,
-            )
-            candidates.forEachIndexed { index, coverUrl ->
-                when (val result = coverImages.load(coverUrl, cacheKey)) {
-                    is ErrorResult -> {
-                        val failureKind = classifyImageHostFailure(result.throwable)
-                        // 主机/网络级失败才全局冷却 CDN；资源级失败只尝试下一个候选
-                        if (failureKind == ImageHostFailureKind.HOST_FAILURE) {
-                            coverImageHostResolver.recordHostFailure(coverUrl)
-                        }
-                        if (result.throwable.isCancellation()) {
-                            throw result.throwable.cancellationExceptionOrNull() ?: result.throwable
-                        }
-                        if (BuildConfig.DEBUG) {
-                            log(
-                                "CoverImage",
-                                "download JM$coverOwnerId candidate $index failed: " +
-                                    "${result.throwable::class.java.simpleName}($failureKind)",
-                            )
-                        }
+            val coverUrl = coverImageHostResolver.coverUrl(coverOwnerId)
+            when (val result = coverImages.load(coverUrl, cacheKey)) {
+                is ErrorResult -> {
+                    if (result.throwable.isCancellation()) {
+                        throw result.throwable.cancellationExceptionOrNull() ?: result.throwable
                     }
-                    is SuccessResult -> {
-                        if (result.dataSource == DataSource.NETWORK) {
-                            // 全量下载+解码耗时不是 TTFB，只标记主机健康
-                            coverImageHostResolver.recordHealthy(coverUrl)
-                        }
-                        val bitmap = result.drawable.toBitmap()
-                        return@withContext files.writeCover(downloadTask, bitmap)
-                    }
+                    ""
                 }
+                is SuccessResult -> files.writeCover(downloadTask, result.drawable.toBitmap())
             }
-            ""
         }
     }
 

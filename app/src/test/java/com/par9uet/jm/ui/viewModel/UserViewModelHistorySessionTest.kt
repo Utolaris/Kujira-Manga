@@ -19,7 +19,6 @@ import com.par9uet.jm.download.molecule.DownloadTaskOperations
 import com.par9uet.jm.favorites.model.FavoriteSyncUiState
 import com.par9uet.jm.favorites.sync.FavoriteSyncRequestKind
 import com.par9uet.jm.favorites.sync.FavoriteSyncRequester
-import com.par9uet.jm.retrofit.model.LoginResponse
 import com.par9uet.jm.session.CandidateSession
 import com.par9uet.jm.session.SessionReadiness
 import com.par9uet.jm.session.SessionReadinessHolder
@@ -106,6 +105,7 @@ class UserViewModelHistorySessionTest {
         runCurrent()
 
         assertEquals(1, environment.sync.initializationCalls)
+        assertEquals(testUser(2, "accountB").profile(), environment.viewModel.profile.value)
     }
 
     @Test
@@ -421,6 +421,23 @@ class UserViewModelHistorySessionTest {
         }
     }
 
+    @Test fun `daily check-in uses only the current account calendar and coalesces repeated taps`() = runTest(scheduler) {
+        val env = environment()
+        val vm = env.viewModel
+        vm.onSignInEvent(submit = false)
+        runCurrent()
+        assertEquals(2, vm.signDataState.value.data?.longestStreak())
+        env.loginAs(2, "B")
+        vm.onSignInEvent(submit = true)
+        runCurrent()
+        assertTrue(env.repository.signRequests.isEmpty())
+        vm.onSignInEvent(submit = true)
+        vm.onSignInEvent(submit = true)
+        runCurrent()
+        assertEquals(listOf(2 to 102), env.repository.signRequests)
+        assertFalse(vm.submittingSignIn.value)
+    }
+
     private class HistoryRepository : UserRepository {
         val historyRequests = mutableListOf<Int>()
         val deletedIds = mutableListOf<Int>()
@@ -436,7 +453,7 @@ class UserViewModelHistorySessionTest {
             val id = currentAccountId
             return NetWorkResult.Success(
                 CandidateSession(
-                    loginResponse = testLoginResponse(id, username),
+                    profile = testUser(id, username).profile(),
                     embeddedCookies = listOf(testAvsCookie("session-$id")),
                 )
             )
@@ -476,11 +493,17 @@ class UserViewModelHistorySessionTest {
             return NetWorkResult.Success(CommentPage(comments, total = comments.size))
         }
 
-        override suspend fun getSignData(userId: Int): NetWorkResult<SignInData> =
-            NetWorkResult.Error("unused")
+        val signRequests = mutableListOf<Pair<Int, Int>>()
+        override suspend fun getSignData(userId: Int): NetWorkResult<SignInData> = NetWorkResult.Success(
+            SignInData(100 + userId, 0, 0, 0, 0, "", "", listOf(3, 1, 4).associateWith {
+                SignInData.SignInDataDateMapValue(isSign = true, hasExtraBonus = false)
+            })
+        )
 
-        override suspend fun signIn(userId: Int, dailyId: Int): NetWorkResult<ActionResult> =
-            NetWorkResult.Error("unused")
+        override suspend fun signIn(userId: Int, dailyId: Int): NetWorkResult<ActionResult> {
+            signRequests += userId to dailyId
+            return NetWorkResult.Success(ActionResult(true, "ok"))
+        }
     }
 
     private class FakeContentPreferences : ContentPreferences {
@@ -582,21 +605,6 @@ private fun historyComic(id: Int): Comic = Comic(
     roleList = emptyList(),
     workList = emptyList(),
     price = 0,
-)
-
-private fun testLoginResponse(id: Int, name: String): LoginResponse = LoginResponse(
-    uid = id,
-    username = name,
-    email = "",
-    photo = "",
-    coin = "0",
-    album_favorites = 0,
-    level_name = "M",
-    level = 1,
-    nextLevelExp = 100,
-    exp = 0,
-    expPercent = 0.0,
-    album_favorites_max = 100,
 )
 
 private fun testAvsCookie(value: String): Cookie = Cookie.Builder()

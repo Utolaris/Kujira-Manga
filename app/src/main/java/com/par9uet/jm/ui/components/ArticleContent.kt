@@ -41,9 +41,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.par9uet.jm.ui.components.currentCoverImageLoader
 import com.par9uet.jm.coil.CoverImageHostResolver
-import com.par9uet.jm.coil.nextCoverCandidateUrl
-import com.par9uet.jm.image.classifyImageHostFailure
-import com.par9uet.jm.image.ImageHostFailureKind
+import com.par9uet.jm.cover.coordinator.ImageCandidates
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
 import com.par9uet.jm.dinner.model.ArticleBlock
 import org.koin.compose.getKoin
@@ -114,20 +112,20 @@ internal fun ArticleImage(
     val context = LocalContext.current
     val remoteHost = LocalRemoteImageHost.current
     val generation by resolver.networkGeneration.collectAsState()
-    val candidates = remember(url, remoteHost, generation) { resolver.articleUrls(url, remoteHost) }
-    val cacheKey = remember(url, remoteHost) { resolver.articleCacheKey(url, remoteHost) }
-    var attempts by remember(url, remoteHost, generation) { mutableStateOf(emptySet<String>()) }
-    val candidate = nextCoverCandidateUrl(candidates, attempts)
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    var candidates by remember(url, remoteHost, resolver, generation, attempt) {
+        mutableStateOf(ImageCandidates.article(resolver, url, remoteHost))
+    }
+    val cacheKey = remember(url, remoteHost, resolver) { resolver.articleCacheKey(url, remoteHost) }
+    val candidate = candidates.url
+    val failed = candidate == null
     // Lazy waterfall cells can be disposed offscreen; keep their measured ratio on return.
     var ratio by rememberSaveable(url) { mutableFloatStateOf(initialRatio) }
     var loaded by remember(url) { mutableStateOf(false) }
-    var failed by remember(url) { mutableStateOf(false) }
-    var attempt by remember(url) { mutableIntStateOf(0) }
     var displayed by remember(url) { mutableStateOf<Painter?>(null) }
     var successfulUrl by remember(url) { mutableStateOf<String?>(null) }
     var expanded by remember(url) { mutableStateOf(false) }
     val uri = LocalUriHandler.current
-    LaunchedEffect(url, remoteHost, generation) { failed = false }
     val request = remember(context, cacheKey, candidate, attempt) {
         candidate?.let { ImageRequest.Builder(context).data(it)
             .memoryCacheKey(cacheKey).diskCacheKey(cacheKey).build() }
@@ -146,18 +144,12 @@ internal fun ArticleImage(
                             ratio = (size.width / size.height).coerceIn(0.03f, 20f)
                             onAspectRatio?.invoke(ratio)
                         }
-                        loaded = true; failed = false
+                        loaded = true
                         displayed = state.painter
                         successfulUrl = candidate
-                        candidate?.let(resolver::recordHealthy)
+                        candidate?.let { candidates.loaded(it, state.result.dataSource) }
                     }, onError = { state ->
-                        val kind = classifyImageHostFailure(state.result.throwable)
-                        if (kind != ImageHostFailureKind.CANCELLED && candidate != null) {
-                            if (kind == ImageHostFailureKind.HOST_FAILURE) resolver.recordHostFailure(candidate)
-                            val nextAttempts = attempts + candidate
-                            attempts = nextAttempts
-                            failed = nextCoverCandidateUrl(candidates, nextAttempts) == null
-                        }
+                        candidates = candidates.failed(candidate, state.result.throwable)
                     })
             }
             displayed?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
@@ -165,7 +157,7 @@ internal fun ArticleImage(
             if (failed && !loaded) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("图片加载失败", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (zoomEnabled || onClick == null) {
-                    TextButton(onClick = { failed = false; attempts = emptySet(); attempt++ }) { Text("重试图片") }
+                    TextButton(onClick = { attempt++ }) { Text("重试图片") }
                     TextButton(onClick = { runCatching { uri.openUri(url) } }) { Text("打开原图") }
                 }
             }

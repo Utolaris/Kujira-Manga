@@ -36,14 +36,24 @@ class EmbeddedTaskExecutorTest {
             .closeTimeoutMs(100)
             .build()
         val context = OkHttpBuilder.build(config)
-        val http = OkHttpClient.Builder().addInterceptor {
-            throw UnknownHostException("DoH 解析器未就绪")
-        }.build()
+        val prefs = object : com.par9uet.jm.storage.ApiEndpointPreference {
+            override val apiEndpoint = kotlinx.coroutines.flow.MutableStateFlow("https://offline.invalid")
+        }
+        val http = context.client.newBuilder()
+            .fixedApiRoute(FixedApiRoute(prefs))
+            .addInterceptor {
+                throw UnknownHostException("DoH 解析器未就绪")
+            }.build()
         val client = JmApiClient(config, http, context.cookieManager, context.domainManager)
         try {
-            val failure = failures.poll(10, TimeUnit.SECONDS)
-            assertNotNull("SDK constructor must exercise the real failing initialization task", failure)
-            assertTrue(failure is NetworkException)
+            val initError = assertThrows(ExecutionException::class.java) {
+                client.initializeAsync().get(10, TimeUnit.SECONDS)
+            }
+            assertTrue(
+                "SDK initialization failure must surface through its future: ${initError.cause}",
+                initError.cause is JmComicException,
+            )
+            assertTrue(failures.isEmpty())
             assertTrue(uncaught.isEmpty())
             // Network failures in explicit user requests must remain visible to the repository.
             assertThrows(NetworkException::class.java) { client.setting() }

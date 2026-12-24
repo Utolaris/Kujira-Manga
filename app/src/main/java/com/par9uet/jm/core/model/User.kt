@@ -5,7 +5,7 @@ data class User(
     val username: String,
     // 该字段为重启后自动登录使用。
     val password: String,
-    val avatar: String ,
+    val avatar: String,
     val level: Int,
     val levelName: String,
     val currentLevelExp: Int,
@@ -14,6 +14,11 @@ data class User(
     val maxCollectCount: Int,
     val jCoin: Int,
 ) {
+    fun profile() = UserProfile(
+        id, username, avatar, level, levelName, currentLevelExp, nextLevelExp,
+        currentCollectCount, maxCollectCount, jCoin,
+    )
+
     companion object {
         fun create(): User {
             return User(
@@ -31,4 +36,23 @@ data class User(
             )
         }
     }
+}
+
+/** Display and candidate identity. The password is attached only when committing a verified session. */
+data class UserProfile(
+    val id: Int,
+    val username: String,
+    val avatar: String,
+    val level: Int,
+    val levelName: String,
+    val currentLevelExp: Int,
+    val nextLevelExp: Int,
+    val currentCollectCount: Int,
+    val maxCollectCount: Int,
+    val jCoin: Int,
+) {
+    fun withPassword(password: String) = User(
+        id, username, password, avatar, level, levelName, currentLevelExp, nextLevelExp,
+        currentCollectCount, maxCollectCount, jCoin,
+    )
 }

@@ -1,6 +1,7 @@
 package com.par9uet.jm.repository
 
 import com.google.gson.Gson
+import com.par9uet.jm.core.model.ImageSource
 import com.par9uet.jm.core.model.RemoteSetting
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.core.network.ResponseWrapper
@@ -16,14 +17,14 @@ import org.junit.Test
 
 class RemoteSettingRepositoryTest {
     @Test
-    fun `repository maps the wire response and ignores unused server fields`() = runTest {
+    fun `repository maps official source titles and numeric or string keys`() = runTest {
         val response = Gson().fromJson(
-            """{"img_host":"cdn.example","app_shunts":[{"title":"old","key":"1"}]}""",
+            """{"img_host":"cdn.example","app_shunts":[{"title":"A","key":"1"},{"title":"B","key":2},{"key":0},{"key":2}]}""",
             RemoteSettingResponse::class.java,
         )
         val repository = repository { ResponseWrapper.Success(response) }
 
-        assertEquals(NetWorkResult.Success(RemoteSetting("cdn.example")), repository.getRemoteSetting())
+        assertEquals(NetWorkResult.Success(RemoteSetting("cdn.example", 1, listOf(ImageSource(1, "A"), ImageSource(2, "B")))), repository.getRemoteSetting())
     }
 
     @Test
@@ -58,6 +59,6 @@ class RemoteSettingRepositoryTest {
 
     private fun repository(fetch: suspend () -> ResponseWrapper<RemoteSettingResponse>) =
         RemoteSettingRepositoryImpl(object : RemoteSettingService {
-            override suspend fun getRemoteSetting() = fetch()
-        })
+            override suspend fun getRemoteSetting(sourceId: Int, language: String, timestamp: Long) = fetch()
+        }) { "CN" }
 }

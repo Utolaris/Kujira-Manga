@@ -2,7 +2,7 @@ package com.par9uet.jm.retrofit
 
 import com.par9uet.jm.core.ToastManager
 import com.par9uet.jm.core.network.encryptOfficialResponse
-import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
+import com.par9uet.jm.network.FixedApiRoute
 import com.par9uet.jm.retrofit.protocol.PublicApiSignature
 import com.par9uet.jm.retrofit.service.ComicService
 import com.par9uet.jm.retrofit.service.RemoteSettingService
@@ -12,11 +12,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Dns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import org.junit.Before
+import org.junit.After
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class RetrofitCookieIsolationTest {
+    @Before fun setUp() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @After fun tearDown() = Dispatchers.resetMain()
+
     @Test
     fun publicRequestsIgnoreSetCookieAcrossPathsAndHosts() = runBlocking {
         MockWebServer().use { server ->
@@ -24,7 +33,7 @@ class RetrofitCookieIsolationTest {
             val endpoint = object : ApiEndpointPreference {
                 override val apiEndpoint = MutableStateFlow(server.url("/").toString())
             }
-            val retrofit = createPublicRetrofit(BaseUrlInterceptor(endpoint), ToastManager(), Dns.SYSTEM)
+            val retrofit = createPublicRetrofit(FixedApiRoute(endpoint).publicInterceptors, ToastManager(), Dns.SYSTEM)
             val comics = retrofit.create(ComicService::class.java)
             val settings = retrofit.create(RemoteSettingService::class.java)
             for ((index, path) in listOf("/promote?lang=CN", "/setting", "/promote?lang=CN").withIndex()) {
@@ -38,69 +47,44 @@ class RetrofitCookieIsolationTest {
                         .build(),
                 )
                 if (path == "/setting") {
-                    assertEquals("img.test", settings.getRemoteSetting().data?.img_host)
+                    assertEquals("img.test", settings.getRemoteSetting(3, "TW", 123).data?.img_host)
                 } else {
                     assertEquals(0, comics.getHomeSwiperComicList("CN").data?.size)
                 }
                 val request = server.takeRequest()
-                assertEquals(path, request.target)
+                assertEquals(if (path == "/setting") "/setting?app_img_shunt=3&lang=TW&t=123" else path, request.target)
                 assertNull(request.headers["Cookie"])
+                assertNull(request.headers["Authorization"])
+                assertNull(request.headers["X-Requested-With"])
+                assertEquals(
+                    com.par9uet.jm.network.DeviceWebViewUserAgent.currentOrChromeFallback(),
+                    request.headers["User-Agent"],
+                )
                 assertEquals("${PublicApiSignature.timestamp},2.1.15", request.headers["Tokenparam"])
                 assertEquals(PublicApiSignature.token, request.headers["Token"])
             }
         }
     }
 
-    @Test fun baseUrlInterceptorFallsBackToNextCandidateOnServerError() {
-        MockWebServer().use { primaryServer ->
-            MockWebServer().use { backupServer ->
-                primaryServer.start()
-                backupServer.start()
-                primaryServer.enqueue(MockResponse.Builder().code(502).body("boom").build())
-                backupServer.enqueue(MockResponse.Builder().code(200).body("ok-from-backup").build())
-
-                val primaryUrl = primaryServer.url("/").toString().removeSuffix("/")
-                val backupUrl = backupServer.url("/").toString().removeSuffix("/")
+    @Test fun onlyManualSelectionMovesPublicRequestsToAnotherServer() {
+        MockWebServer().use { first ->
+            MockWebServer().use { second ->
+                first.start()
+                second.start()
                 val pref = object : ApiEndpointPreference {
-                    override val apiEndpoint = MutableStateFlow(primaryUrl)
+                    override val apiEndpoint = MutableStateFlow(first.url("/").toString())
                 }
-                val client = okhttp3.OkHttpClient.Builder()
-                    .addInterceptor(BaseUrlInterceptor(pref, listOf(primaryUrl, backupUrl)))
-                    .build()
-
-                client.newCall(Request.Builder().url("http://example.invalid/promote?lang=CN").build())
-                    .execute().use { response ->
-                        assertEquals(200, response.code)
-                        assertEquals("ok-from-backup", response.body.string())
-                    }
-                assertEquals(1, primaryServer.requestCount)
-                assertEquals(1, backupServer.requestCount)
-            }
-        }
-    }
-
-    @Test fun baseUrlInterceptorDoesNotFallBackForUnlistedCustomEndpoint() {
-        MockWebServer().use { customServer ->
-            MockWebServer().use { otherServer ->
-                customServer.start()
-                otherServer.start()
-                customServer.enqueue(MockResponse.Builder().code(503).body("unavailable").build())
-
-                val customUrl = customServer.url("/").toString().removeSuffix("/")
-                val otherUrl = otherServer.url("/").toString().removeSuffix("/")
-                val pref = object : ApiEndpointPreference {
-                    override val apiEndpoint = MutableStateFlow(customUrl)
-                }
-                val client = okhttp3.OkHttpClient.Builder()
-                    .addInterceptor(BaseUrlInterceptor(pref, listOf(otherUrl)))
-                    .build()
-
-                client.newCall(Request.Builder().url("http://example.invalid/promote").build())
-                    .execute().use { response ->
-                        assertEquals(503, response.code)
-                    }
-                assertEquals(1, customServer.requestCount)
-                assertEquals(0, otherServer.requestCount)
+                val retrofit = createPublicRetrofit(FixedApiRoute(pref).publicInterceptors, ToastManager(), Dns.SYSTEM)
+                val request = Request.Builder().url("https://placeholder.com/promote?lang=CN").build()
+                first.enqueue(MockResponse.Builder().code(502).build())
+                first.enqueue(MockResponse.Builder().code(302).addHeader("Location", second.url("/")).build())
+                second.enqueue(MockResponse.Builder().body("chosen").build())
+                retrofit.callFactory().newCall(request).execute().use { assertEquals(302, it.code) }
+                assertEquals(2, first.requestCount)
+                assertEquals(0, second.requestCount)
+                pref.apiEndpoint.value = second.url("/").toString()
+                retrofit.callFactory().newCall(request).execute().use { assertEquals("chosen", it.body.string()) }
+                assertEquals("/promote?lang=CN", second.takeRequest().target)
             }
         }
     }

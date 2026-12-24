@@ -1,4 +1,4 @@
-package com.par9uet.jm.utils
+package com.par9uet.jm.ui.components
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues

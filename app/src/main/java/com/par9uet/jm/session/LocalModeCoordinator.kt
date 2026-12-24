@@ -1,6 +1,7 @@
 package com.par9uet.jm.session
 
 import com.par9uet.jm.core.ToastManager
+import com.par9uet.jm.core.model.LocalModeExitScheduler
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.favorites.model.FavoriteSession
 import com.par9uet.jm.favorites.model.FavoriteSessionSnapshot
@@ -16,10 +17,20 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -29,6 +40,8 @@ internal class LocalModeSyncRequest(val accountId: Int, val generation: Long) :
     AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<LocalModeSyncRequest>
 }
+
+enum class LocalModeExitOutcome { COMPLETED, FAILED, ACCOUNT_CHANGED }
 
 sealed interface LocalModeTransition {
     data object Idle : LocalModeTransition
@@ -68,6 +81,9 @@ class LocalModeCoordinator(
     fun isCurrentAccount(accountId: Int): Boolean =
         userManager.userState.value.data?.id == accountId
 
+    internal fun currentPrompts(prompt: NightLocalModePrompt): Flow<Int> =
+        prompt.prompt.filter(::isCurrentAccount)
+
     fun enterLocalMode(expectedAccountId: Int? = null) {
         if (_transition.value is LocalModeTransition.Exiting) return
         if (isLocalMode) return
@@ -96,9 +112,37 @@ class LocalModeCoordinator(
 
     override suspend fun exitLocalMode() = withFavoriteTransition { performExitLocalMode() }
 
-    /** The foreground task may run after account changes; never apply A's request to B. */
-    suspend fun exitLocalModeForAccount(accountId: Int) = withFavoriteTransition {
-        if (isCurrentAccount(accountId)) performExitLocalMode()
+    fun requestExit(scheduler: LocalModeExitScheduler): Boolean {
+        val accountId = favoriteSession.currentAccountId()
+        return accountId > 0 && isLocalMode && scheduler.request(accountId)
+    }
+
+    /** Work may start late or outlive a login. Never report A's result to B. */
+    suspend fun exitLocalModeForAccount(
+        accountId: Int,
+        onStage: suspend (String) -> Unit = {},
+    ): LocalModeExitOutcome = coroutineScope {
+        if (accountId <= 0 || !isCurrentAccount(accountId)) {
+            return@coroutineScope LocalModeExitOutcome.ACCOUNT_CHANGED
+        }
+        onStage("正在准备同步")
+        val progress = launch {
+            transition.collect {
+                if (it is LocalModeTransition.Exiting && isCurrentAccount(accountId)) onStage(it.stage)
+            }
+        }
+        try {
+            withFavoriteTransition {
+                if (isCurrentAccount(accountId)) performExitLocalMode()
+            }
+            when {
+                !isCurrentAccount(accountId) -> LocalModeExitOutcome.ACCOUNT_CHANGED
+                isLocalMode -> LocalModeExitOutcome.FAILED
+                else -> LocalModeExitOutcome.COMPLETED
+            }
+        } finally {
+            progress.cancel()
+        }
     }
 
     override suspend fun exitLocalModeAfterLogin(accountId: Int, generation: Long) = withFavoriteTransition {
@@ -194,6 +238,26 @@ class LocalModeCoordinator(
         toastManager.showAsync("收藏夹已与远端对齐")
         onFavoritesSynced(snapshot)
         _transition.value = LocalModeTransition.Idle
+    }
+
+    /** Stop the timer in the background, but do not interrupt a sync that has already started. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal suspend fun monitorAutomaticExit(
+        resumed: Flow<Boolean>,
+        nowMillis: () -> Long = System::currentTimeMillis,
+    ) {
+        combine(resumed, localModeStatus.isLocalModeFlow) { active, local -> active && local }
+            .distinctUntilChanged()
+            .transformLatest { active ->
+                if (active) {
+                    while (true) {
+                        emit(Unit)
+                        delay(60_000L)
+                    }
+                }
+            }
+            .buffer(0) // Don't queue a second attempt while a long sync is still running.
+            .collect { exitLocalModeIfOffPeak(nowMillis()) }
     }
 
     /** Retry after the entry day in off-peak hours, with a 30-minute cooldown per account. */
@@ -308,13 +372,13 @@ class LocalModeCoordinator(
                 "hasPassword=${!user?.password.isNullOrEmpty()}",
         )
         if (user != null && user.username.isNotBlank() && user.password.isNotEmpty()) {
-            return when (val result = userManager.login(user.username, user.password)) {
+            return when (val result = userManager.login(user.username, user.password, manual = false)) {
                 is NetWorkResult.Error -> {
                     logError("LocalMode", "relogin failed: ${result.message} kind=${result.kind} code=${result.code}")
                     result
                 }
                 is NetWorkResult.Success -> {
-                    log("LocalMode", "relogin success uid=${result.data.loginResponse.uid}")
+                    log("LocalMode", "relogin success uid=${result.data.accountId}")
                     NetWorkResult.Success(Unit)
                 }
             }

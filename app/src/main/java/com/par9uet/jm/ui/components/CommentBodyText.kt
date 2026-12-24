@@ -7,7 +7,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,7 +22,7 @@ import androidx.compose.ui.unit.em
 import coil.compose.AsyncImage
 import com.par9uet.jm.coil.CoverImageHostResolver
 import com.par9uet.jm.contentfilter.parseCommentBody
-import com.par9uet.jm.image.isCancellation
+import com.par9uet.jm.cover.coordinator.ImageCandidates
 import com.par9uet.jm.ui.models.LocalRemoteImageHost
 import org.jsoup.Jsoup
 import org.koin.compose.getKoin
@@ -78,17 +77,17 @@ internal fun CommentBodyText(
     val resolver = env?.resolver ?: getKoin().get<CoverImageHostResolver>()
     val generation = if (env != null) env.networkGeneration else resolver.networkGeneration.collectAsState().value
     val candidates = remember(body, resolver, remoteHost, generation) {
-        body.emojis.keys.associateWith { path -> resolver.commentEmojiUrls(path, remoteHost) }
+        body.emojis.keys.associateWith { path -> ImageCandidates.emoji(resolver, path) }
     }
     val loader = currentCoverImageLoader()
     var unavailable by remember(candidates, generation, loader) { mutableStateOf(emptySet<String>()) }
     val inline = remember(candidates, generation, loader, unavailable) {
         buildMap {
-            for ((path, urls) in candidates) {
-                if (urls.isEmpty() || path in unavailable) continue
+            for ((path, initial) in candidates) {
+                if (initial.url == null || path in unavailable) continue
                 put(path, InlineTextContent(Placeholder(1.25.em, 1.25.em, PlaceholderVerticalAlign.TextCenter)) {
-                    var candidateIndex by remember(urls, generation, loader) { mutableIntStateOf(0) }
-                    val url = urls.getOrNull(candidateIndex)
+                    var active by remember(initial, loader) { mutableStateOf(initial) }
+                    val url = active.url
                     AsyncImage(
                         model = url,
                         imageLoader = loader,
@@ -96,13 +95,8 @@ internal fun CommentBodyText(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
                         onError = { state ->
-                            if (url != null && urls.getOrNull(candidateIndex) == url &&
-                                !state.result.throwable.isCancellation()
-                            ) {
-                                val nextIndex = candidateIndex + 1
-                                candidateIndex = nextIndex
-                                if (nextIndex == urls.size) unavailable = unavailable + path
-                            }
+                            active = active.failed(url, state.result.throwable)
+                            if (active.url == null) unavailable = unavailable + path
                         },
                     )
                 })

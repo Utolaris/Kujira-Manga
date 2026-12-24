@@ -5,14 +5,13 @@ import android.app.ActivityManager
 import android.content.Context
 import androidx.core.net.toUri
 import com.par9uet.jm.cache.CacheBudget
-import com.par9uet.jm.image.JmImageHostHealthManager
+import com.par9uet.jm.image.FixedImageSource
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.reader.DecodedReaderImage
 import com.par9uet.jm.reader.ReaderConcurrencyPolicy
 import com.par9uet.jm.reader.ReaderDecodeProfile
 import com.par9uet.jm.reader.ReaderDecodedPage
 import com.par9uet.jm.reader.ReaderDynamicLimiter
-import com.par9uet.jm.reader.ReaderImageHostManager
 import com.par9uet.jm.reader.ReaderInFlightKey
 import com.par9uet.jm.reader.ReaderInFlightRegistry
 import com.par9uet.jm.reader.ReaderLoadHandle
@@ -50,7 +49,7 @@ import okhttp3.OkHttpClient
 class ReaderImagePipeline internal constructor(
     context: Context,
     private val readerPreferences: ReaderPreferences,
-    imageHostHealthManager: JmImageHostHealthManager,
+    private val imageSource: FixedImageSource,
     dohManager: DohManager,
     connectionPool: okhttp3.ConnectionPool,
     private val cacheBudgetMb: StateFlow<Int>,
@@ -91,10 +90,8 @@ class ReaderImagePipeline internal constructor(
         visibleRequestTracker = visibleRequestTracker,
     )
 
-    override val networkGeneration: StateFlow<Long> = imageHostHealthManager.networkGeneration
+    override val networkGeneration: StateFlow<Long> = imageSource.networkGeneration
 
-    // DoH is shared by the HTTP client; CDN ordering remains in the source molecule.
-    // 单次请求超时严格小于可见页总预算（24s），确保卡死节点能及时触发 HOST_FAILURE 冷却并切到备用节点。
     private val httpClient = OkHttpClient.Builder()
         .dns(dohManager)
         .connectionPool(connectionPool)
@@ -106,19 +103,14 @@ class ReaderImagePipeline internal constructor(
         .callTimeout(14, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
-    private val imageHostManager = ReaderImageHostManager(
-        httpClient = httpClient,
-        scope = scope,
-        healthManager = imageHostHealthManager,
-    )
     private val sourceLoader = ReaderSourceLoader(
         scope = scope,
         visibleRequestTracker = visibleRequestTracker,
         diskCache = diskCache,
         networkScheduler = networkScheduler,
-        imageHostManager = imageHostManager,
+        imageSource = imageSource,
         httpClient = httpClient,
-        remoteObserver = ReaderRemoteTelemetry(imageHostManager),
+        remoteObserver = ReaderRemoteTelemetry(imageSource),
     )
 
     init {
@@ -161,13 +153,9 @@ class ReaderImagePipeline internal constructor(
         jumpDistance = jumpDistance,
         directionStreak = directionStreak,
         pageVelocity = pageVelocity,
-        networkLatencyMillis = imageHostManager.preferredLatencyMillis(),
+        networkLatencyMillis = imageSource.latencyMillis,
         turboMode = turboMode,
     )
-
-    override fun warmImageConnections(page: ReaderPage) {
-        imageHostManager.warmImageConnections(page.originSrc)
-    }
 
     override fun cancelPrefetch(pageKey: ReaderPageKey): Boolean {
         val decodedCancelled = requests.cancelPrefetchMatching {
@@ -191,7 +179,6 @@ class ReaderImagePipeline internal constructor(
         diskCache.close()
         scopeJob.cancel()
         bitmapCache.clear()
-        imageHostManager.close()
         httpClient.dispatcher.cancelAll()
         httpClient.connectionPool.evictAll()
     }

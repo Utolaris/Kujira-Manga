@@ -28,6 +28,9 @@ data class Comic(
     /** 上架时间原文（上游 addtime）；仅详情有值。 */
     val addTime: String = "",
 ) {
+    /** A chapter and its series share one cover, including off-screen warming. */
+    val coverComicId: Int get() = seriesId.toIntOrNull()?.takeIf { it > 0 } ?: id
+
     companion object {
         fun create(
             id: Int,

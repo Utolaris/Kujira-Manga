@@ -61,15 +61,29 @@ if serial == os.environ.get("TEST_FAIL"):
 print("Performing Streamed Install\nSuccess")
 '''
 FAKE_GRADLE = r'''
-import os, sys
+import json, os, sys
 from pathlib import Path
+assert {":app:assembleDebug", "--build-cache", "--configuration-cache"} <= set(sys.argv)
+assert "--rerun-tasks" not in sys.argv
 with Path("build-count").open("a") as target: target.write("build\n")
 if os.environ.get("TEST_BUILD_FAIL"):
     print("build failed", file=sys.stderr)
     sys.exit(1)
 output = Path("app/build/outputs/apk/debug/kujira-test.apk")
 output.parent.mkdir(parents=True, exist_ok=True)
+if os.environ.get("TEST_STALE"):
+    sys.exit(0)
+if os.environ.get("TEST_CACHED"):
+    print("> Task :app:packageDebug UP-TO-DATE")
+    sys.exit(0)
+print("> Task :app:packageDebug")
 output.write_bytes(b"test APK")
+output.with_name("output-metadata.json").write_text(json.dumps({
+    "variantName": "debug", "applicationId": "kujira.manga.debug",
+    "elements": [{"outputFile": output.name}],
+}))
+if os.environ.get("TEST_DECOY"):
+    output.with_name("other-version.apk").write_bytes(b"other")
 '''
 
 
@@ -79,7 +93,8 @@ class AndroidInstallTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "scripts").mkdir()
-        shutil.copy2(PROJECT / "scripts/android", self.root / "scripts/android")
+        for script in ("android", "debug-worktree.py"):
+            shutil.copy2(PROJECT / "scripts" / script, self.root / "scripts" / script)
         shutil.copy2(PROJECT / "install-debug.sh", self.root / "install-debug.sh")
         # JDK selection is unrelated to this test; the real build still uses jdk-guard.sh.
         (self.root / "scripts/jdk-guard.sh").write_text("require_gradle_jdk() { return 0; }\n")
@@ -213,6 +228,45 @@ class AndroidInstallTest(unittest.TestCase):
         self.assertEqual(0, code, output)
         self.assert_target_list_only_during_detection(output, "MODEL-phoneA")
         self.assertIn("已经安装到 MODEL-phoneA", output)
+
+    def test_wrapper_uses_manifest_and_rejects_stale_output_after_successful_gradle_exit(self):
+        code, output = self.run_cli(wrapper=True, TEST_DECOY="1")
+        self.assertEqual(0, code, output)
+        self.assertIn("kujira-test.apk 已经安装", output)
+        code, output = self.run_cli(wrapper=True, TEST_CACHED="1")
+        self.assertEqual(0, code, output)
+        self.assertIn("kujira-test.apk 已经安装", output)
+        before = self.events()
+        code, output = self.run_cli(wrapper=True, TEST_STALE="1")
+        self.assertNotEqual(0, code, output)
+        self.assertIn("No valid debug APK", output)
+        self.assertEqual(before, self.events())
+
+    def test_selects_latest_source_not_checkout_docs_or_build_output(self):
+        def git(*args):
+            subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True)
+
+        git("init", "-b", "canary")
+        (self.root / "app/src/main").mkdir(parents=True)
+        (self.root / "app/build.gradle.kts").touch()
+        (self.root / "app/src/main/App.kt").write_text("initial")
+        git("add", "app", "gradlew")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "initial")
+        other = self.root / "second tree"
+        git("worktree", "add", "-b", "feature", str(other))
+        (other / "app/src/main/New.kt").write_text("new")
+        (self.root / "README.md").touch()
+        newer = self.root / "app/build/test.apk"
+        newer.parent.mkdir()
+        newer.touch()
+        code, output = self.run_cli(wrapper=True)
+        self.assertEqual(0, code, output)
+        self.assertTrue((other / "build-count").exists(), output)
+        self.assertFalse((self.root / "build-count").exists())
+        (self.root / "app/src/main/App.kt").write_text("later")
+        code, output = self.run_cli("install-debug")
+        self.assertEqual(0, code, output)
+        self.assertTrue((self.root / "build-count").exists(), output)
 
     def test_build_failure_never_starts_installs(self):
         code, output = self.run_cli("install-debug", TEST_BUILD_FAIL="1")

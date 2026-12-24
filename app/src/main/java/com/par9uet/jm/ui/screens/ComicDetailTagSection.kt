@@ -34,7 +34,7 @@ import com.par9uet.jm.ui.components.ComicContentTag
 import com.par9uet.jm.ui.components.ComicRoleTag
 import com.par9uet.jm.ui.components.ComicWorkTag
 import com.par9uet.jm.ui.interaction.motionEnabled
-import com.par9uet.jm.utils.shimmer
+import com.par9uet.jm.ui.components.shimmer
 import kotlin.math.roundToInt
 
 /** 标签/角色/作品统一成一个芯片流，逐行动画用。 */

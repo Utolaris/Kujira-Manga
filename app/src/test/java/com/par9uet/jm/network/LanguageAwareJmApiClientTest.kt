@@ -115,8 +115,7 @@ class LanguageAwareJmApiClientTest {
             val routed = original.newBuilder()
                 .url(original.url.newBuilder().host("offline.invalid").build()).build()
             chain.proceed(routed
-                .withEmbeddedLang(listOf("offline.invalid"), EmbeddedRequestLanguageScope.current(provider))
-                .withOfficialApiRequest(listOf("offline.invalid")))
+                .withEmbeddedLang(listOf("offline.invalid"), EmbeddedRequestLanguageScope.current(provider)))
         }.addInterceptor { chain ->
             val request = chain.request()
             if (request.url.encodedPath != "/album") throw UnknownHostException("offline test")

@@ -6,9 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl
 import okhttp3.Interceptor
-import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,26 +26,11 @@ private inline fun <T> interruptible(block: () -> T): T = try {
     throw IOException("Interrupted", interrupted)
 }
 
-private val SESSION_READ_PATHS = setOf("/favorite", "/favorite_folder", "/watch_list")
-
-/** 收藏和历史读请求只能切到能携带当前会话的线路，静态内容兜底池不参与。 */
-internal fun readRetryDomains(url: HttpUrl, pinned: Set<String>, active: Collection<String>): Set<String> =
-    if (url.encodedPath.trimEnd('/') in SESSION_READ_PATHS) pinned + active
-    else contentApiDomains(pinned, active)
-
-/**
- * 仅对幂等读请求（GET / HEAD）执行重试，绝不重放 POST / PUT / DELETE / PATCH 等写操作
- * （如收藏切换、发表评论、签到），避免响应丢失时把服务端状态来回翻转。
- *
- * HTTP 500 由全局队列降速，不重放。可重试的读取失败按以下规则处理：
- * 1. 重试之间执行退避 + 随机抖动（默认 300ms，仅一次），避免 0ms 连发二次撞墙；
- * 2. 对无会话亲和性要求的公开读接口（如 /album、/forum），遇到 502–504 / 网络失败时切到备用健康域名重试。
- */
+/** Retry transient GET/HEAD failures once on the already resolved URL. */
 internal class IdempotentReadRetryInterceptor(
     private val maxRetries: Int = 1,
     private val backoffScheduleMs: LongArray = DEFAULT_BACKOFF_MS,
     private val jitterMaxMs: Long = DEFAULT_JITTER_MAX_MS,
-    private val alternateHostsProvider: (failedUrl: HttpUrl) -> List<String> = { emptyList() },
     private val sleepFn: (Long) -> Unit = Thread::sleep,
     private val jitterProvider: (Long) -> Long = { bound ->
         if (bound <= 0L) 0L else java.util.concurrent.ThreadLocalRandom.current().nextLong(bound + 1L)
@@ -61,14 +44,12 @@ internal class IdempotentReadRetryInterceptor(
             return chain.proceed(originalRequest)
         }
         var currentRequest = originalRequest
-        val triedHosts = mutableSetOf(originalRequest.url.host.lowercase())
         var attempt = 0
         var lastError: IOException? = null
         while (attempt <= maxRetries) {
             if (chain.call().isCanceled() || EmbeddedRequestControlScope.isStopped()) {
                 throw lastError ?: IOException("Canceled")
             }
-            var shouldFailoverHost = false
             var forceFreshConnection = false
             try {
                 val response = chain.proceed(currentRequest)
@@ -80,7 +61,6 @@ internal class IdempotentReadRetryInterceptor(
                     return response
                 }
                 forceFreshConnection = response.code == HTTP_MISDIRECTED_REQUEST
-                shouldFailoverHost = response.code == HTTP_MISDIRECTED_REQUEST || response.code in 500..599
                 response.close()
             } catch (error: IOException) {
                 if (
@@ -91,29 +71,12 @@ internal class IdempotentReadRetryInterceptor(
                     throw error
                 }
                 lastError = error
-                shouldFailoverHost = true
             }
 
-            val nextHost = if (shouldFailoverHost && isFailoverEligibleRead(originalRequest)) {
-                alternateHostsProvider(currentRequest.url)
-                    .firstOrNull { it.lowercase() !in triedHosts }
-            } else {
-                null
+            if (forceFreshConnection) {
+                currentRequest = currentRequest.newBuilder().header("Connection", "close").build()
             }
-            if (nextHost != null || forceFreshConnection) {
-                val builder = currentRequest.newBuilder().removeHeader("Host")
-                if (nextHost != null) {
-                    triedHosts.add(nextHost.lowercase())
-                    builder.url(currentRequest.url.newBuilder().host(nextHost).build())
-                }
-                if (forceFreshConnection) {
-                    builder.header("Connection", "close")
-                }
-                currentRequest = builder.build()
-            }
-
-            // 切到新域名仍保留轻量退避，留在同域名时按完整退避等待限流窗口恢复。
-            val baseDelay = computeBackoffMs(attempt, switchedHost = nextHost != null)
+            val baseDelay = computeBackoffMs(attempt)
             if (baseDelay > 0L) {
                 sleepCancellably(baseDelay, chain.call())
             }
@@ -122,12 +85,11 @@ internal class IdempotentReadRetryInterceptor(
         throw lastError ?: IOException("Request failed after retries")
     }
 
-    private fun computeBackoffMs(attempt: Int, switchedHost: Boolean): Long {
+    private fun computeBackoffMs(attempt: Int): Long {
         if (backoffScheduleMs.isEmpty()) return 0L
         val base = backoffScheduleMs[attempt.coerceAtMost(backoffScheduleMs.lastIndex)]
-        val effectiveBase = if (switchedHost) minOf(base, SWITCH_HOST_MAX_BACKOFF_MS) else base
-        val jitter = if (jitterMaxMs > 0L && effectiveBase > 0L) jitterProvider(jitterMaxMs) else 0L
-        return effectiveBase + jitter
+        val jitter = if (jitterMaxMs > 0L && base > 0L) jitterProvider(jitterMaxMs) else 0L
+        return base + jitter
     }
 
     private fun sleepCancellably(totalMs: Long, call: okhttp3.Call) {
@@ -143,36 +105,10 @@ internal class IdempotentReadRetryInterceptor(
     companion object {
         private val DEFAULT_BACKOFF_MS = longArrayOf(300L)
         private const val DEFAULT_JITTER_MAX_MS = 120L
-        private const val SWITCH_HOST_MAX_BACKOFF_MS = 200L
-
-        private val FAILOVER_READ_PATHS = setOf(
-            "/album",
-            "/forum",
-            "/chapter",
-            "/comic_read",
-            "/search",
-            "/promote",
-            "/promote_list",
-            "/latest",
-            "/categories",
-            "/categories/filter",
-            "/week",
-            "/week/filter",
-            "/hot_tags",
-            "/random_recommend",
-            "/serialization",
-            "/setting",
-        ) + SESSION_READ_PATHS
 
         private fun isIdempotentReadMethod(method: String): Boolean {
             return method.equals("GET", ignoreCase = true) ||
                 method.equals("HEAD", ignoreCase = true)
-        }
-
-        private fun isFailoverEligibleRead(request: Request): Boolean {
-            if (!request.url.isHttps || !isIdempotentReadMethod(request.method)) return false
-            val path = request.url.encodedPath.trimEnd('/')
-            return path in FAILOVER_READ_PATHS
         }
 
         private const val HTTP_MISDIRECTED_REQUEST = 421
@@ -182,7 +118,7 @@ internal class IdempotentReadRetryInterceptor(
     }
 }
 
-/** 同步 SDK 读请求的可取消与截止时间上下文：用于切换线路/超时取消时立即中断底层 OkHttp Call 并停止重试。 */
+/** 同步 SDK 读请求的可取消与截止时间上下文：用于超时取消时立即中断底层 OkHttp Call 并停止重试。 */
 private class EmbeddedRequestCancelHandle {
     private val activeCall = AtomicReference<okhttp3.Call?>(null)
     private val cancelled = AtomicBoolean(false)

@@ -4,12 +4,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-data class ReaderPrefetchPolicy(
-    val distance: Int,
-    val sourceOnly: Boolean,
-    val parallelism: Int,
-)
-
 /** Bounded adaptive policy: memory and network conditions can reduce work, never make it unbounded. */
 internal fun readerAdaptivePrefetchPolicy(
     configuredDistance: Int,

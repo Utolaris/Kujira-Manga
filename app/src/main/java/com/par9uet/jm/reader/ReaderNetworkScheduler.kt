@@ -25,8 +25,6 @@ internal class ReaderNetworkScheduler(
     initialBackgroundConcurrency: Int,
 ) {
     private val totalLimiter = ReaderDynamicLimiter(totalConcurrency.coerceAtLeast(1))
-    val allowsConcurrentRequests: Boolean
-        get() = totalLimiter.limit > 1
     private val backgroundLimiter = if (totalConcurrency > 1) {
         ReaderDynamicLimiter(
             initialBackgroundConcurrency.coerceIn(1, totalConcurrency - 1),

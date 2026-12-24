@@ -8,9 +8,9 @@ import androidx.paging.cachedIn
 import com.par9uet.jm.contentfilter.filterBlockedComments
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.core.model.SignInData
-import com.par9uet.jm.session.CandidateSession
+import com.par9uet.jm.session.SessionReadiness
 import com.par9uet.jm.contentfilter.filterBlockedTags
-import com.par9uet.jm.session.UserRepository
+import com.par9uet.jm.session.UserContentRepository
 import com.par9uet.jm.session.UserSessionSnapshot
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.download.coordinator.DownloadManager
@@ -44,9 +44,11 @@ data class HistoryEditState(
     val session: UserSessionSnapshot? = null,
 )
 
+internal enum class AccountAccess { OPEN, LOGIN, BLOCKED, WAIT }
+
 class UserViewModel(
     private val userManager: UserManager,
-    private val userRepository: UserRepository,
+    private val userRepository: UserContentRepository,
     private val toastManager: ToastManager,
     private val contentPreferences: ContentPreferences,
     private val downloadManager: DownloadManager,
@@ -77,7 +79,12 @@ class UserViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     /** Screens collect auth/user through the VM instead of service-locating UserManager. */
     val authState = userManager.authState
-    val userState = userManager.userState
+    private fun currentProfile() = userManager.userState.value.data
+        ?.takeIf { it.id > 0 && authState.value != SessionReadiness.Unauthenticated }
+        ?.profile()
+
+    val profile = combine(userManager.userState, authState) { _, _ -> currentProfile() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, currentProfile())
     val blockedTags = contentPreferences.blockedTags
     val misc = miscSettingsPreferences.misc
 
@@ -85,11 +92,17 @@ class UserViewModel(
         toastManager.showAsync(msg)
     }
 
-    /** 需要登录态的入口；本地模式统一提示不可用。 */
-    fun allowLoginFeatureOrToast(): Boolean {
-        if (!localMode.isLocalMode) return true
-        toastManager.showAsync(com.par9uet.jm.core.model.LOCAL_MODE_UNAVAILABLE_MESSAGE)
-        return false
+    internal fun accountAccess(localHistory: Boolean = false): AccountAccess {
+        if (localMode.isLocalMode) {
+            if (localHistory) return AccountAccess.OPEN
+            toastManager.showAsync(com.par9uet.jm.core.model.LOCAL_MODE_UNAVAILABLE_MESSAGE)
+            return AccountAccess.BLOCKED
+        }
+        return when (authState.value) {
+            SessionReadiness.Unauthenticated -> AccountAccess.LOGIN
+            SessionReadiness.Authenticated -> AccountAccess.OPEN
+            SessionReadiness.Unknown, SessionReadiness.Restoring -> AccountAccess.WAIT
+        }
     }
 
     private val _loginState = MutableStateFlow(CommonUIState(data = null))
@@ -114,28 +127,18 @@ class UserViewModel(
                     }
                 }
 
-                is NetWorkResult.Success<CandidateSession> -> {
-                    // UserManager persists the identity through a generation-checked commit, so
-                    // a manual login cannot be overwritten by the startup verifier.
-                    log("Login", "manual login success uid=${data.data.loginResponse.uid} localMode=${localMode.isLocalMode}")
-                    // 重登成功后必须离开本地模式；补偿+全量刷新可能很久，不能卡住登录按钮。
-                    if (localMode.isLocalMode) {
-                        val session = userManager.currentSessionSnapshot()
-                        if (session.accountId == data.data.loginResponse.uid) {
-                            log("Login", "auto exit local mode with verified session after manual login")
-                            val exitAccount = session.accountId
-                            val exitGeneration = session.generation
-                            viewModelScope.launch {
-                                localModeExit.exitLocalModeAfterLogin(exitAccount, exitGeneration)
-                                if (!localMode.isLocalMode) {
-                                    favoriteSyncRequester.initializeForLogin()
-                                }
-                            }
+                is NetWorkResult.Success -> {
+                    val session = data.data
+                    log("Login", "manual login success uid=${session.accountId} localMode=${localMode.isLocalMode}")
+                    // 补偿与全量刷新不能阻塞登录。只为确实提交、且仍然有效的这一代会话启动。
+                    viewModelScope.launch sync@{
+                        if (session != userManager.currentSessionSnapshot()) return@sync
+                        if (localMode.isLocalMode) {
+                            localModeExit.exitLocalModeAfterLogin(session.accountId, session.generation)
                         }
-                    } else {
-                        // Cache construction runs in the application sync controller, so login
-                        // navigation and the button never wait for remote favorite metadata.
-                        viewModelScope.launch { favoriteSyncRequester.initializeForLogin() }
+                        if (!localMode.isLocalMode && session == userManager.currentSessionSnapshot()) {
+                            favoriteSyncRequester.initializeForLogin()
+                        }
                     }
                 }
             }
@@ -442,88 +445,56 @@ class UserViewModel(
             initialValue = androidx.paging.PagingData.empty(),
         )
 
-    private val _signInDataState = MutableStateFlow(
-        CommonUIState<SignInData>(
-            isLoading = true
-        )
-    )
-    val signDataState = _signInDataState.asStateFlow()
-    fun getSignInData() {
-        if (!allowLoginFeatureOrToast()) return
-        viewModelScope.launch {
-            _signInDataState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = userRepository.getSignData(userManager.userState.value.data?.id ?: 0)) {
-                is NetWorkResult.Error -> {
-                    _signInDataState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
+    val signInSession = userManager.sessionState
+    private var signOwner: UserSessionSnapshot? = null
+    private var signJob: Job? = null
+    private val _signDataState = MutableStateFlow(CommonUIState<SignInData>(isLoading = true))
+    val signDataState = _signDataState.asStateFlow()
+    private val _submittingSignIn = MutableStateFlow(false)
+    val submittingSignIn = _submittingSignIn.asStateFlow()
 
-                is NetWorkResult.Success -> {
-                    _signInDataState.update {
-                        it.copy(
-                            data = data.data
-                        )
+    internal fun onSignInEvent(submit: Boolean): AccountAccess {
+        val access = accountAccess()
+        val owner = userManager.currentSessionSnapshot()
+        if (owner != signOwner || access != AccountAccess.OPEN) {
+            signJob?.cancel()
+            signOwner = owner
+            _signDataState.value = CommonUIState(isLoading = true)
+            _submittingSignIn.value = false
+        }
+        if (access != AccountAccess.OPEN || signJob?.isActive == true) return access
+
+        val status = _signDataState.value.data
+        signJob = viewModelScope.launch {
+            if (!isCurrentSignSession(owner)) return@launch
+            if (submit && status != null) {
+                _submittingSignIn.value = true
+                val result = userRepository.signIn(owner.accountId, status.dailyId)
+                if (!isCurrentSignSession(owner)) return@launch
+                _submittingSignIn.value = false
+                when (result) {
+                    is NetWorkResult.Error -> {
+                        toastManager.showAsync(result.message)
+                        return@launch
                     }
+                    is NetWorkResult.Success -> toastManager.showAsync(result.data.message)
                 }
             }
-            _signInDataState.update {
-                it.copy(
-                    isLoading = false
-                )
+            _signDataState.value = CommonUIState(isLoading = true)
+            val result = userRepository.getSignData(owner.accountId)
+            if (!isCurrentSignSession(owner)) return@launch
+            _signDataState.value = when (result) {
+                is NetWorkResult.Error -> {
+                    toastManager.showAsync(result.message)
+                    CommonUIState(isError = true, errorMsg = result.message)
+                }
+                is NetWorkResult.Success -> CommonUIState(data = result.data)
             }
         }
+        return access
     }
 
-    private val _signInState = MutableStateFlow(CommonUIState<String>())
-    val signInState = _signInState.asStateFlow()
-    fun signIn() {
-        if (!allowLoginFeatureOrToast()) return
-        viewModelScope.launch {
-            _signInState.update {
-                it.copy(
-                    isLoading = true,
-                    isError = false,
-                    errorMsg = ""
-                )
-            }
-            when (val data = userRepository.signIn(
-                userManager.userState.value.data?.id ?: 0,
-                _signInDataState.value.data?.dailyId ?: 0
-            )) {
-                is NetWorkResult.Error -> {
-                    _signInState.update {
-                        it.copy(
-                            isError = true,
-                            errorMsg = data.message
-                        )
-                    }
-                }
-
-                is NetWorkResult.Success -> {
-                    toastManager.showAsync(data.data.message)
-                    getSignInData()
-                    _signInState.update {
-                        it.copy(
-                            data = data.data.message
-                        )
-                    }
-                }
-            }
-            _signInState.update {
-                it.copy(
-                    isLoading = false
-                )
-            }
-        }
-    }
+    private fun isCurrentSignSession(owner: UserSessionSnapshot) =
+        owner == userManager.currentSessionSnapshot() && !localMode.isLocalMode &&
+            authState.value == SessionReadiness.Authenticated
 }

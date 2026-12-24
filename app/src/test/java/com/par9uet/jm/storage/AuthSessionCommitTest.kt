@@ -5,7 +5,6 @@ import com.par9uet.jm.core.model.User
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.favorites.FakeConnectionMode
 import com.par9uet.jm.favorites.fakeNightPrompt
-import com.par9uet.jm.retrofit.model.LoginResponse
 import com.par9uet.jm.session.CandidateSession
 import com.par9uet.jm.session.SessionReadinessHolder
 import com.par9uet.jm.session.UserManager
@@ -86,7 +85,7 @@ class AuthSessionCommitTest {
             override suspend fun login(username: String, password: String): NetWorkResult<CandidateSession> {
                 logins++
                 return NetWorkResult.Success(CandidateSession(
-                    LoginResponse(if (username == "B") 8 else 7, username, "", "", "0", 0, "M", 1, 100, 0, 0.0, 100),
+                    user(if (username == "B") 8 else 7).profile(),
                     listOf(cookie(username)), "jwt-${username.lowercase()}",
                 ))
             }

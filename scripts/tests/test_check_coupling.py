@@ -1,4 +1,4 @@
-"""Unit tests for scripts/check-coupling.py lexical stripping and strict cycle-edge checks."""
+"""Unit tests for Kotlin layer ownership, dependency boundaries and module cycles."""
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -13,6 +13,81 @@ SPEC.loader.exec_module(check_coupling)
 
 
 class CheckCouplingTest(unittest.TestCase):
+    def check_sources(self, sources):
+        """Check a partial source tree without expecting unrelated production targets."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, code in sources.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                package = ".".join(("com.par9uet.jm", *Path(name).parts[:-1]))
+                path.write_text(f"package {package}\n{code}\n", encoding="utf-8")
+            violations = []
+            check_coupling.scan(root, violations)
+        return [v for v in violations if not v.startswith("边界检查目标缺失:")]
+
+    def test_single_layer_directories_and_mixed_packages_have_explicit_ownership(self):
+        paths = [path for entries in check_coupling.LAYER_PATHS.values() for path in entries.split()]
+        self.assertEqual(len(paths), len(set(paths)))
+        for path, layer in (
+            ("ui/screens/Example.kt", "L1"),
+            ("update/AppUpdateDownloadManager.kt", "L2"),
+            ("download/export/DownloadExportOperations.kt", "L3"),
+            ("download/export/PdfExport.kt", "L4"),
+            ("update/ApkTransfer.kt", "L4"),
+            ("update/AppUpdateDownloads.kt", "Shared"),
+            ("storage/StorageResult.kt", "Shared"),
+            ("di/ExampleModule.kt", "DI"),
+        ):
+            self.assertEqual(layer, check_coupling.layer_of(path), path)
+        for path in ("newFeature/Action.kt", "ui/screens/hidden/Example.kt", "update/Other.kt", "Other.kt"):
+            with self.subTest(path=path):
+                self.assertIsNone(check_coupling.layer_of(path))
+                self.assertTrue(any(v.startswith(path + ": 未归类") for v in self.check_sources({path: "class X"})))
+
+    def test_layer_edges_follow_declarations_instead_of_file_names(self):
+        violations = self.check_sources({
+            "cache/CacheCleanupOperations.kt": "internal class Cleanup\ninternal suspend fun clean() = Unit",
+            "cache/CacheFiles.kt": "object Disk",
+            "reader/atom/Source.kt": (
+                "import com.par9uet.jm.cache.Cleanup as Task\n"
+                "import com.par9uet.jm.cache.Disk\n"
+                "import com.par9uet.jm.cache.*\n"
+                'val label = "${com.par9uet.jm.cache.clean()}"'
+            ),
+            "diagnostics/LogOperations.kt": "import com.par9uet.jm.update.Manager",
+            "update/AppUpdateDownloadManager.kt": "internal class Manager",
+            "ui/screens/Info.kt": "import com.par9uet.jm.favorites.usecase.Sync",
+            "favorites/usecase/Save.kt": "fun interface Sync",
+            "di/Example.kt": "import com.par9uet.jm.update.Manager",
+        })
+        self.assertCountEqual([
+            "reader/atom/Source.kt:2: L4 → L3: com.par9uet.jm.cache.Cleanup",
+            "reader/atom/Source.kt:4: L4 → L3: com.par9uet.jm.cache.*",
+            "reader/atom/Source.kt:5: L4 → L3: com.par9uet.jm.cache.clean",
+            "diagnostics/LogOperations.kt:2: L3 → L2: com.par9uet.jm.update.Manager",
+            "ui/screens/Info.kt:2: L1 → L3: com.par9uet.jm.favorites.usecase.Sync",
+        ], violations)
+
+    def test_same_package_and_scheduler_exceptions_are_narrow(self):
+        violations = self.check_sources({
+            "worker/CacheMigrationWorker.kt": "class CacheMigrationWorker",
+            "worker/DownloadComicWorker.kt": "class DownloadComicWorker",
+            "worker/WorkManagerCacheMigrationScheduler.kt":
+                "val intended = CacheMigrationWorker::class\nval other = DownloadComicWorker::class",
+            "storage/SecureStorage.kt": "class Secret\nobject Storage\ninternal fun fetch() = Unit",
+            "storage/StorageResult.kt": (
+                "import example.Public as Secret\n"
+                "class Result(val secret: Secret)\n"
+                'val text = "Storage" // fetch()\n'
+                "val data = fetch()"
+            ),
+        })
+        self.assertCountEqual([
+            "worker/WorkManagerCacheMigrationScheduler.kt:3: L4 → L1: com.par9uet.jm.worker.DownloadComicWorker",
+            "storage/StorageResult.kt:5: Shared → L4: com.par9uet.jm.storage.fetch",
+        ], violations)
+
     def test_ignores_comments_and_string_literals_but_keeps_interpolations(self):
         source = '''
         package com.par9uet.jm.ui.screens
@@ -118,6 +193,14 @@ val settings = com.par9uet.jm.`storage`.LocalSettingManager::class
             ("ui/models/Origin.kt", "com.par9uet.jm.ui.interaction.Back"),
             ("core/model/User.kt", "android.content.Context"),
             ("retrofit/protocol/Signature.kt", "retrofit2.Retrofit"),
+            ("App.kt", "com.par9uet.jm.repository.ComicRepository"),
+            ("ui/viewModel/UserViewModel.kt", "com.par9uet.jm.session.CandidateSession"),
+            ("ui/screens/LogViewerScreen.kt", "com.par9uet.jm.utils.LogBuffer"),
+            ("ui/components/JmCoverImage.kt", "com.par9uet.jm.image.ImageHostFailureKind"),
+            ("worker/LocalModeExitWorker.kt", "com.par9uet.jm.session.UserManager"),
+            ("startup/PostStartupCoordinator.kt", "org.koin.core.Koin"),
+            ("update/AppUpdateDownloadManager.kt", "okhttp3.OkHttpClient"),
+            ("download/export/PdfExport.kt", "com.par9uet.jm.reader.atom.DeviceLocalChapterFiles"),
         ):
             with self.subTest(path=path):
                 rules = list(check_coupling.rules_for(path))

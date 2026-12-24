@@ -3,11 +3,12 @@ package com.par9uet.jm.favorites.usecase
 import android.os.SystemClock
 import com.par9uet.jm.favorites.data.FavoriteLocalSync
 import com.par9uet.jm.favorites.data.FavoriteRemoteQuery
-import com.par9uet.jm.favorites.data.causeChainText
+import com.par9uet.jm.utils.causeChainText
 import com.par9uet.jm.favorites.data.isFavoriteRateLimit
 import com.par9uet.jm.favorites.data.toFavoriteSyncError
 import com.par9uet.jm.core.network.NetWorkResult
-import com.par9uet.jm.favorites.data.FAVORITE_SCOPE_ALL
+import com.par9uet.jm.core.network.withAuthenticationRecovery
+import com.par9uet.jm.favorites.model.FAVORITE_SCOPE_ALL
 import com.par9uet.jm.favorites.data.FavoriteMetadataPayload
 import com.par9uet.jm.favorites.data.FavoriteRemoteItem
 import com.par9uet.jm.favorites.model.FavoriteSyncProgress
@@ -19,6 +20,23 @@ import com.par9uet.jm.utils.logError
 import kotlinx.coroutines.CancellationException
 import com.par9uet.jm.core.concurrent.backgroundIoDispatcher
 import kotlinx.coroutines.withContext
+
+/** Run one sync and its optional session recovery within the same error boundary. */
+internal suspend fun syncWithRecovery(
+    session: FavoriteSession,
+    snapshot: FavoriteSessionSnapshot,
+    synchronize: suspend () -> NetWorkResult<FavoriteSyncReport>,
+): NetWorkResult<FavoriteSyncReport> = try {
+    withAuthenticationRecovery(
+        isCurrent = { session.isCurrent(snapshot) },
+        recover = { session.recoverExpiredSession(snapshot) },
+        request = synchronize,
+    )
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    error.toFavoriteSyncError()
+}
 
 /** Coordinates persistent favorite synchronization without owning favorite persistence. */
 class SyncFavorites(

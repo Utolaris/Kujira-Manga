@@ -103,7 +103,7 @@ class CoverWorkVisibilityTest {
             }
         }.build()
         loader = imageLoader
-        val resolver = CoverImageHostResolver(knownHosts = listOf("covers.example"))
+        val resolver = CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "covers.example" }
         compose.setContent {
             val readScrolling = remember {
                 {
@@ -166,7 +166,7 @@ class CoverWorkVisibilityTest {
             })
             .build()
         loader = imageLoader
-        val resolver = CoverImageHostResolver(knownHosts = listOf("covers.example"))
+        val resolver = CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "covers.example" }
         try {
             compose.setContent {
                 JmCoverImage(
@@ -255,7 +255,7 @@ class CoverWorkVisibilityTest {
         }.build()
         loader = imageLoader
         val env = CoverPipelineEnvironment(
-            imageLoader, CoverImageHostResolver(knownHosts = listOf("covers.example")), 0, ForegroundWork(),
+            imageLoader, CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "covers.example" }, 0, ForegroundWork(),
         )
         fun comics(offset: Int) = (1..24).map { id ->
             val comic = Comic.create(id + offset, "title", emptyList())
@@ -313,7 +313,7 @@ class CoverWorkVisibilityTest {
             }
         }.build()
         loader = imageLoader
-        val resolver = CoverImageHostResolver(knownHosts = listOf("covers.example"))
+        val resolver = CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "covers.example" }
         compose.setContent {
             val pagerState = rememberPagerState { 2 }
             val coroutineScope = rememberCoroutineScope()

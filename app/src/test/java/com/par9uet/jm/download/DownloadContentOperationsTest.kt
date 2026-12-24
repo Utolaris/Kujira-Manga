@@ -55,7 +55,7 @@ class DownloadContentOperationsTest {
             assertEquals(1, image.comicId)
             throw cancelled
         },
-        CoverImageHostResolver(knownHosts = listOf("cdn.example")),
+        CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "cdn.example" },
         DownloadCoverImages { _, _ -> error("Unexpected cover request") },
         storage,
     )

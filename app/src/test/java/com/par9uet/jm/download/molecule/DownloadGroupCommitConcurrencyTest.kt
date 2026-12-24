@@ -199,7 +199,7 @@ class DownloadGroupCommitConcurrencyTest {
         return DeviceDownloadContentOperations(
             dao, repository,
             DownloadPageDecoder { error("unused") },
-            CoverImageHostResolver(knownHosts = listOf("cdn.example")),
+            CoverImageHostResolver(kotlinx.coroutines.flow.MutableStateFlow(0L)) { "cdn.example" },
             DownloadCoverImages { _, _ -> error("unused") },
             storage,
         )

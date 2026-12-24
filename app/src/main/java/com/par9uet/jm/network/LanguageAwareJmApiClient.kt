@@ -1,7 +1,6 @@
 package com.par9uet.jm.network
 
 import io.github.jukomu.jmcomic.api.model.JmAlbum
-import io.github.jukomu.jmcomic.api.model.JmPhoto
 import io.github.jukomu.jmcomic.core.client.impl.JmApiClient
 
 /** 切换语言时清理 SDK 内容缓存；同语言请求仍可并行，连接与会话继续复用。 */
@@ -14,8 +13,6 @@ internal class LanguageAwareJmApiClient(
     private var cachedLanguage = languageProvider.language()
 
     fun getAlbum(id: String): JmAlbum = withLanguage { client.getAlbum(id) }
-
-    fun getPhoto(id: String): JmPhoto = withLanguage { client.getPhoto(id) }
 
     private fun <T> withLanguage(block: () -> T): T {
         val language = languageProvider.language()

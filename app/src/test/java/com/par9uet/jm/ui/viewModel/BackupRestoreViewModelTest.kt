@@ -137,7 +137,7 @@ class BackupRestoreViewModelTest {
         assertTrue(vm.beginRestore())
         vm.readDocument("content://backup"); runCurrent()
         vm.selectRestoreContent(BackupContentOptions(true, true))
-        vm.restoreSelected(listOf(group)); runCurrent()
+        vm.restoreSelected(setOf(group.id)); runCurrent()
         assertTrue(ops.restores.isEmpty())
         // Wrong step first.
         assertFalse(vm.verifyPattern("0123"))
@@ -153,9 +153,26 @@ class BackupRestoreViewModelTest {
         assertTrue(vm.verifyPattern("0123"))
         vm.selectRestoreContent(BackupContentOptions(false, true))
         assertEquals(listOf(group), vm.state.value.restoreGroups)
-        vm.restoreSelected(listOf(group)); vm.restoreSelected(listOf(group)); runCurrent()
+        vm.restoreSelected(setOf(group.id)); vm.restoreSelected(setOf(group.id)); runCurrent()
         assertEquals(listOf(false to listOf(group)), ops.restores)
         assertEquals(RestoreStep.None, vm.state.value.restoreStep)
+    }
+
+    @Test fun `restore selections use unique IDs from the opened file`() = runTest {
+        val ops = FakeOperations().apply {
+            backup = codec.parseBackup(codec.createBackup(
+                LocalSetting(), ComicCacheBackup(listOf(group, group.copy(name = "duplicate"))),
+                BackupContentOptions(false, true), BACKUP_PROTECTION_NONE, null, null,
+            )).getOrThrow()
+        }
+        val vm = BackupRestoreViewModel(ops, codec, ToastManager())
+        vm.beginRestore(); vm.readDocument("content://groups"); runCurrent()
+        assertTrue(requireNotNull(vm.state.value.restorePreview).includeComicCache)
+        vm.selectRestoreContent(BackupContentOptions(false, true))
+        assertEquals(listOf(group), vm.state.value.restoreGroups)
+        vm.restoreSelected(setOf(group.id, 999)); runCurrent()
+        assertEquals(listOf(false to listOf(group)), ops.restores)
+        assertNull(vm.state.value.restorePreview)
     }
 
     @Test fun `skipping cache restores settings without queuing downloads`() = runTest {
@@ -190,7 +207,7 @@ class BackupRestoreViewModelTest {
         val vm = BackupRestoreViewModel(ops, codec, ToastManager())
         vm.beginRestore(); vm.readDocument("content://bad"); runCurrent()
         assertFalse(vm.state.value.busy)
-        assertNull(vm.state.value.restoreBackup)
+        assertNull(vm.state.value.restorePreview)
         assertTrue(vm.beginRestore())
         ops.read = { ops.backup }
         vm.readDocument("content://good"); runCurrent()

@@ -62,7 +62,7 @@ internal fun CoverBlurredBackground(
 ) {
     val resolver: CoverImageHostResolver = getKoin().get()
     val coverUrl = remember(comicId, remoteHost) {
-        resolver.coverUrls(comicId, remoteHost).firstOrNull()
+        resolver.coverUrl(comicId)
     }
     val context = LocalContext.current
     val cacheKey = remember(comicId) { jmCoverCacheKey(comicId) }
@@ -75,7 +75,7 @@ internal fun CoverBlurredBackground(
         if (Build.VERSION.SDK_INT >= 31) GlassImageEffectCache(softMaterial, dark, density) else null
     }
 
-    val coverPainter: Painter? = if (coverUrl != null && blurSupported) {
+    val coverPainter: Painter? = if (blurSupported) {
         val imageLoader = currentCoverImageLoader()
         val request = remember(context, coverUrl, cacheKey) {
             ImageRequest.Builder(context)

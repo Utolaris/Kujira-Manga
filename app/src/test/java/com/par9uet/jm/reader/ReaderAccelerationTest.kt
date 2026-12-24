@@ -1,8 +1,6 @@
 package com.par9uet.jm.reader
 
-import com.par9uet.jm.image.jmImageHostLatencyEwma
-import com.par9uet.jm.image.orderJmImageHosts
-import com.par9uet.jm.image.selectJmPreferredHost
+import com.par9uet.jm.image.isJmImagePathAllowed
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -22,25 +20,6 @@ import org.junit.Test
 
 class ReaderAccelerationTest {
     @Test
-    fun visibleSourcePolicyCoversFourCandidatesAndWidensHedgeDelayWhenSlow() {
-        val healthy = readerVisibleSourcePolicy(
-            orderedUrls = listOf("primary", "secondary", "third", "fourth", "fifth"),
-            fastestKnownLatencyMillis = 449L,
-        )
-        val degraded = readerVisibleSourcePolicy(
-            orderedUrls = listOf("primary", "secondary", "third", "fourth", "fifth"),
-            fastestKnownLatencyMillis = 450L,
-        )
-
-        assertEquals(listOf("primary", "secondary", "third", "fourth"), healthy.urls)
-        assertEquals(listOf("primary", "secondary", "third", "fourth"), degraded.urls)
-        assertTrue(healthy.hedgeEnabled)
-        assertEquals(HEALTHY_HEDGE_DELAY_MILLIS, healthy.hedgeDelayMillis)
-        assertTrue(degraded.hedgeEnabled)
-        assertEquals(DEGRADED_HEDGE_DELAY_MILLIS, degraded.hedgeDelayMillis)
-    }
-
-    @Test
     fun visibleLoadDeadlineReturnsReaderFailureInsteadOfLoadingForever() = runBlocking {
         val failure = runCatching {
             withReaderVisibleLoadDeadline(timeoutMillis = 25L) {
@@ -54,18 +33,11 @@ class ReaderAccelerationTest {
     }
 
     @Test
-    fun hostReplacementPreservesPathAndQueryAndUnknownPathsStayUnchanged() {
-        val original = "https://origin.example/media/photos/123/00001.webp?t=abc&v=2"
-        val replaced = replaceReaderImageHost(original, "cdn.example")
-
-        assertEquals(
-            "https://cdn.example/media/photos/123/00001.webp?t=abc&v=2",
-            replaced,
-        )
-        assertTrue(isReaderImageMirrorPathAllowed("/media/photos/123/00001.webp"))
-        assertFalse(isReaderImageMirrorPathAllowed("/api/private/image.webp"))
-        assertFalse(isReaderImageMirrorPathAllowed("/user-content/image.webp"))
-        assertTrue(isReaderImageMirrorPathAllowed("/media/albums/220980_3x4.jpg"))
+    fun onlyJmMediaPathsAreRewritten() {
+        assertTrue(isJmImagePathAllowed("/media/photos/123/00001.webp"))
+        assertFalse(isJmImagePathAllowed("/api/private/image.webp"))
+        assertFalse(isJmImagePathAllowed("/user-content/image.webp"))
+        assertTrue(isJmImagePathAllowed("/media/albums/220980_3x4.jpg"))
     }
 
     @Test
@@ -97,49 +69,6 @@ class ReaderAccelerationTest {
             readerCacheKey(unsupportedFirst, "source") !=
                 readerCacheKey(unsupportedSecond, "source"),
         )
-    }
-
-    @Test
-    fun hostOrderingUsesCooldownThenPreferredThenHistoricalLatency() {
-        val ordered = orderJmImageHosts(
-            candidates = listOf("origin", "fast", "preferred", "cooldown"),
-            originHost = "origin",
-            preferredHost = "preferred",
-            latencyMillis = mapOf(
-                "origin" to 80L,
-                "fast" to 20L,
-                "preferred" to 90L,
-                "cooldown" to 1L,
-            ),
-            failedAtMillis = mapOf("cooldown" to 950L),
-            nowMillis = 1_000L,
-            cooldownMillis = 120L,
-        )
-
-        assertEquals(listOf("preferred", "fast", "origin", "cooldown"), ordered)
-    }
-
-    @Test
-    fun preferredHostTracksStableEwmaInsteadOfLastSuccess() {
-        val latencies = mutableMapOf<String, Long?>()
-        fun sample(host: String, elapsedMillis: Long): String? {
-            latencies[host] = jmImageHostLatencyEwma(latencies[host], elapsedMillis)
-            return selectJmPreferredHost(
-                candidates = listOf("A", "B"),
-                latencyMillis = latencies,
-                failedAtMillis = emptyMap(),
-                nowMillis = 1_000L,
-                cooldownMillis = 120_000L,
-            )
-        }
-
-        assertEquals("A", sample("A", 40L))
-        assertEquals("A", sample("A", 45L))
-        assertEquals("A", sample("A", 42L))
-        assertEquals("A", sample("B", 120L))
-        assertEquals("A", sample("B", 20L))
-        assertEquals("A", sample("B", 22L))
-        assertEquals("B", sample("B", 18L))
     }
 
     @Test
@@ -283,15 +212,7 @@ class ReaderAccelerationTest {
     }
 
     @Test
-    fun singleSlotDisablesConcurrentHedgeAndScrubbingJumpShrinksPrefetchWindow() {
-        val singleSlotPolicy = readerVisibleSourcePolicy(
-            orderedUrls = listOf("primary", "secondary"),
-            fastestKnownLatencyMillis = 120L,
-            singleNetworkSlot = true,
-        )
-        assertFalse(singleSlotPolicy.hedgeEnabled)
-        assertEquals(listOf("primary", "secondary"), singleSlotPolicy.urls)
-
+    fun scrubbingJumpShrinksPrefetchWindow() {
         val scrubbingJump = readerAdaptivePrefetchPolicy(
             configuredDistance = 6,
             concurrency = ReaderConcurrencyPolicy(lowRamDevice = false, memoryClassMb = 768),

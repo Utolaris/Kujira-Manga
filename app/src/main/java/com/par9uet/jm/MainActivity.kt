@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,6 +65,11 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         unregisterReceiver(screenOffReceiver)
         super.onDestroy()
+    }
+
+    internal fun setScreenSecure(secure: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        if (secure) window.addFlags(flag) else window.clearFlags(flag)
     }
 
     internal fun requestNotificationPermissionIfNeeded() {

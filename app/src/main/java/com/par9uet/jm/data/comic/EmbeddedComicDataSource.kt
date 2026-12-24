@@ -13,8 +13,6 @@ import com.par9uet.jm.network.AuthenticatedEmbeddedClient
 import com.par9uet.jm.network.DeviceWebViewUserAgent
 import com.par9uet.jm.network.EmbeddedClientManager
 import com.par9uet.jm.network.EmbeddedRequestControlScope
-import com.par9uet.jm.network.EmbeddedSearchDate
-import com.par9uet.jm.network.EmbeddedSearchDateScope
 import com.par9uet.jm.retrofit.model.CollectComicResponse
 import com.par9uet.jm.retrofit.model.ComicDetailResponse
 import com.par9uet.jm.retrofit.model.ComicListResponse
@@ -38,11 +36,9 @@ import io.github.jukomu.jmcomic.api.model.SearchQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
-import kotlin.time.TimeSource
 
 interface ComicEmbeddedDataSource {
     suspend fun getComicDetail(id: Int): NetWorkResult<ComicDetailResponse>
@@ -87,14 +83,13 @@ class EmbeddedComicDataSource(
     private val authenticatedEmbeddedClient: AuthenticatedEmbeddedClient,
     private val dohManager: com.par9uet.jm.network.DohManager,
     private val connectionPool: okhttp3.ConnectionPool,
+    private val pageUrl: (String) -> String,
 ) : BaseRepository(), ComicEmbeddedDataSource {
     companion object {
         private const val IMAGE_CACHE_MAX = 32
         private const val PIC_LIST_CACHE_MAX = 32
         private const val PIC_LIST_CACHE_TTL_MS = 3L * 60L * 1_000L
         private const val PIC_LIST_TOTAL_BUDGET_MS = 25_000L
-        private const val PREFERRED_ALTERNATE_TIMEOUT_MS = 4_000L
-        private const val PRIMARY_TIMEOUT_MS = 8_000L
         /** Stream-time hard cap for fallback image bytes (matches reader source limit). */
         private const val FALLBACK_IMAGE_MAX_BYTES = 40L * 1024L * 1024L
         private val imageCache: MutableMap<Int, List<JmImage>> =
@@ -232,11 +227,6 @@ class EmbeddedComicDataSource(
             }
         }
 
-    private data class ResolvedPicListPayload(
-        val response: ComicPicListResponse,
-        val images: List<JmImage>,
-    )
-
     override suspend fun getComicPicList(id: Int): NetWorkResult<ComicPicListResponse> =
         withContext(Dispatchers.IO) {
             try {
@@ -258,86 +248,32 @@ class EmbeddedComicDataSource(
                 apiTraffic.currentPause()?.let {
                     return@withContext NetWorkResult.Error(it.message.orEmpty(), cause = it)
                 }
-                val triedAlternateHosts = java.util.Collections.synchronizedSet(linkedSetOf<String>())
-                val resolved = resolveComicPicListWithBudget(
-                    hasPreferredAlternate = embeddedClientManager.hasPreferredAlternateContentHost(),
-                    totalBudgetMs = PIC_LIST_TOTAL_BUDGET_MS,
-                    preferredTimeoutMs = PREFERRED_ALTERNATE_TIMEOUT_MS,
-                    primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
-                    fetchAlternate = { maxHosts, budgetMs ->
-                        embeddedClientManager.fetchComicReadFromAlternateDomains(
-                            id = id.toString(),
-                            markCurrentHostBroken = !embeddedClientManager.hasPreferredAlternateContentHost(),
-                            excludedHosts = triedAlternateHosts,
-                            maxHosts = maxHosts,
-                            totalBudgetMs = minOf(budgetMs, EmbeddedClientManager.CONTENT_FALLBACK_TOTAL_BUDGET_MS),
-                        )?.takeIf { it.images.isNotEmpty() }?.let { fallback ->
-                            ResolvedPicListPayload(
-                                response = buildComicPicListResponse(
-                                    id = id,
-                                    photoAlbumId = fallback.albumId,
-                                    photoScrambleId = fallback.scrambleId,
-                                    images = fallback.images,
-                                ),
-                                images = fallback.images,
-                            )
-                        }
-                    },
-                    fetchPrimary = { budgetMs ->
-                        fetchPrimaryComicPicList(id, budgetMs)
-                    },
-                )
+                val resolved = EmbeddedRequestControlScope.execute(PIC_LIST_TOTAL_BUDGET_MS) {
+                    embeddedClientManager.fetchComicRead(id.toString(), requestLanguage)
+                }
                 if (resolved == null) {
                     val pause = apiTraffic.currentPause()
-                    return@withContext NetWorkResult.Error(pause?.message ?: "内置 API 未返回图片列表", cause = pause)
+                    return@withContext NetWorkResult.Error(pause?.message ?: "章节加载失败，请重试或在设置中切换 API 线路", cause = pause)
                 }
+                val response = buildComicPicListResponse(id, resolved.id, resolved.scrambleId, resolved.images)
                 synchronized(imageCache) { imageCache[id] = resolved.images }
                 if (embeddedClientManager.chapterScope() == requestScope) {
                     synchronized(picListCache) {
                         picListCache[cacheKey] = PicListCacheEntry(
-                            response = resolved.response,
+                            response = response,
                             images = resolved.images,
                             expiresAtMillis = System.currentTimeMillis() + PIC_LIST_CACHE_TTL_MS,
                         )
                     }
                 }
-                NetWorkResult.Success(resolved.response)
+                NetWorkResult.Success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                NetWorkResult.Error("内置 API 获取图片列表失败：${e.message ?: "未知错误"}")
+                val pause = apiTraffic.currentPause()
+                NetWorkResult.Error(pause?.message ?: "章节加载失败，请重试或在设置中切换 API 线路", cause = pause ?: e)
             }
         }
-
-    private suspend fun fetchPrimaryComicPicList(
-        id: Int,
-        budgetMs: Long,
-    ): ResolvedPicListPayload? {
-        return try {
-            EmbeddedRequestControlScope.execute(budgetMs) {
-                val client = getEmbeddedClient()
-                val photo = embeddedClientManager.getPhoto(id.toString())
-                if (EmbeddedRequestControlScope.isStopped()) return@execute null
-                val images = photo.images().orEmpty().ifEmpty {
-                    client.getComicRead(id.toString()).images().orEmpty()
-                }
-                if (images.isEmpty()) return@execute null
-                ResolvedPicListPayload(
-                    response = buildComicPicListResponse(
-                        id = id,
-                        photoAlbumId = photo.albumId(),
-                        photoScrambleId = photo.scrambleId(),
-                        images = images,
-                    ),
-                    images = images,
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-    }
 
     override suspend fun getComicList(
         page: Int,
@@ -347,15 +283,13 @@ class EmbeddedComicDataSource(
         month: String,
     ): NetWorkResult<ComicListResponse> = safeEmbeddedCall("内置 API 搜索漫画失败") {
         withEmbeddedClient { client ->
-            val query = SearchQuery.Builder()
+            val builder = SearchQuery.Builder()
                 .text(searchContent)
                 .page(page)
                 .orderBy(order.toEmbeddedOrderBy())
-                .build()
-            // SDK 的 SearchQuery 没有 y/m；在 search() 调用期间注入，由拦截器补到 /search 上。
-            EmbeddedSearchDateScope.withDate(EmbeddedSearchDate(year = year, month = month)) {
-                client.search(query)
-            }.toComicListResponse(searchContent)
+            year.trim().toIntOrNull()?.takeIf { it >= 1 }?.let { builder.year(it) }
+            month.trim().toIntOrNull()?.takeIf { it in 1..12 }?.let { builder.month(it) }
+            client.search(builder.build()).toComicListResponse(searchContent)
         }
     }
 
@@ -385,9 +319,9 @@ class EmbeddedComicDataSource(
     ): NetWorkResult<WeekRecommendComicResponse> =
         safeEmbeddedCall("内置 API 获取周刊详情失败") {
             withEmbeddedClient { client ->
-                val detail = client.getWeeklyPicksDetail(categoryId)
+                val detail = client.getWeeklyPicksDetail(categoryId, typeId, page)
                 WeekRecommendComicResponse(
-                    total = detail.list.size,
+                    total = detail.total,
                     list = detail.list.map { albumMeta ->
                         WeekRecommendComicResponse.ListItem(
                             id = albumMeta.id(),
@@ -477,7 +411,7 @@ class EmbeddedComicDataSource(
 
     override suspend fun downloadImageBytes(comicId: Int, imageIndex: Int): ByteArray? {
         val image = synchronized(imageCache) { imageCache[comicId]?.getOrNull(imageIndex) } ?: return null
-        val imageUrl = fixImageUrl(image.getDownloadUrl())
+        val imageUrl = pageUrl(fixImageUrl(image.getDownloadUrl()))
         return withContext(Dispatchers.IO) {
             try {
                 logError("EmbeddedComicDataSource", "下载图片 comicId=$comicId index=$imageIndex URL=$imageUrl")
@@ -568,41 +502,6 @@ class EmbeddedComicDataSource(
         .get()
         .header("User-Agent", DeviceWebViewUserAgent.currentOrChromeFallback())
         .build()
-}
-
-/** Loads photo images first and falls back to the reader endpoint when photo data is unavailable. */
-internal suspend fun loadEmbeddedImagesWithFallback(
-    photo: suspend () -> List<JmImage>,
-    read: suspend () -> List<JmImage>,
-): List<JmImage> {
-    val photoImages = try {
-        photo()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        emptyList()
-    }
-    return photoImages.takeIf { it.isNotEmpty() } ?: read()
-}
-
-/** Cancel a stalled route before switching. Never race two business API calls. */
-internal suspend fun <T : Any> resolveComicPicListWithBudget(
-    hasPreferredAlternate: Boolean,
-    totalBudgetMs: Long,
-    preferredTimeoutMs: Long,
-    primaryTimeoutMs: Long,
-    fetchAlternate: suspend (maxHosts: Int, budgetMs: Long) -> T?,
-    fetchPrimary: suspend (budgetMs: Long) -> T?,
-): T? = withTimeoutOrNull(totalBudgetMs) {
-    val start = TimeSource.Monotonic.markNow()
-    val firstBudget = minOf(totalBudgetMs, if (hasPreferredAlternate) preferredTimeoutMs else primaryTimeoutMs)
-    val first = withTimeoutOrNull(firstBudget) {
-        if (hasPreferredAlternate) fetchAlternate(1, firstBudget) else fetchPrimary(firstBudget)
-    }
-    if (first != null) return@withTimeoutOrNull first
-    val remaining = totalBudgetMs - start.elapsedNow().inWholeMilliseconds
-    if (remaining <= 0) return@withTimeoutOrNull null
-    if (hasPreferredAlternate) fetchPrimary(remaining) else fetchAlternate(1, remaining)
 }
 
 internal fun buildComicPicListResponse(

@@ -11,10 +11,6 @@ import okhttp3.Request
 private const val GITHUB_RELEASE_API = "https://api.github.com/repos/Utolaris/Kujira-Manga/releases/latest"
 private const val GITHUB_RELEASE_URL = "https://github.com/Utolaris/Kujira-Manga/releases"
 
-fun interface ReleaseSource {
-    suspend fun latest(): GithubRelease
-}
-
 class GithubReleaseSource(
     // Prefer DI-provided DoH client; bare default is only for tests.
     private val client: OkHttpClient = OkHttpClient(),

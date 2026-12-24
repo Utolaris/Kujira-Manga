@@ -67,7 +67,7 @@ import com.par9uet.jm.ui.models.LocalTabletLayoutEnabled
 import com.par9uet.jm.ui.interaction.detailEntryCover
 import com.par9uet.jm.ui.interaction.detailEntryContent
 import com.par9uet.jm.ui.viewModel.ComicTrackingState
-import com.par9uet.jm.utils.shimmer
+import com.par9uet.jm.ui.components.shimmer
 
 @Composable
 internal fun ComicDetailSkeleton(id: Int, headerTopPadding: Dp, bottomReserved: Dp, twoColumns: Boolean) {

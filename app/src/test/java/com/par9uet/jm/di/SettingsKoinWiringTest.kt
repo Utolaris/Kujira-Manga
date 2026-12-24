@@ -3,7 +3,7 @@ package com.par9uet.jm.di
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.network.DohManager
 import com.par9uet.jm.repository.RemoteSettingRepository
-import com.par9uet.jm.retrofit.interceptor.BaseUrlInterceptor
+import com.par9uet.jm.network.FixedApiRoute
 import com.par9uet.jm.storage.ApiEndpointPreference
 import com.par9uet.jm.storage.AppExperiencePreferences
 import com.par9uet.jm.storage.AppSecurityEditor
@@ -89,7 +89,7 @@ class SettingsKoinWiringTest {
 
             // Network-layer consumers resolve through the graph.
             koin.get<DohManager>()
-            koin.get<BaseUrlInterceptor>()
+            koin.get<FixedApiRoute>()
         } finally {
             application.close()
         }
@@ -103,11 +103,11 @@ class SettingsKoinWiringTest {
         private val map = mutableMapOf<String, Any>()
         @Suppress("UNCHECKED_CAST") // Fake stores Any and returns it as T; Type token is unused.
         override fun <T> get(key: String, type: java.lang.reflect.Type): T? = map[key] as? T
-        override fun <T> set(key: String, value: T) { map[key] = value as Any }
+        override fun <T> set(key: String, value: T): Boolean { map[key] = value as Any; return true }
     }
 
     private class NoOpRemoteSettingRepository : RemoteSettingRepository {
-        override suspend fun getRemoteSetting() =
+        override suspend fun getRemoteSetting(sourceId: Int) =
             com.par9uet.jm.core.network.NetWorkResult.Error("unused in wiring test")
     }
 }

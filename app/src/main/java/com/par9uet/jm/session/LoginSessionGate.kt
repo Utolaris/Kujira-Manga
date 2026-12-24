@@ -13,8 +13,8 @@ object LoginSessionGate {
     const val TAG = "Login"
 
     fun validateCandidate(verified: CandidateSession): NetWorkResult.Error? {
-        val uid = verified.loginResponse.uid
-        val username = verified.loginResponse.username
+        val uid = verified.profile.id
+        val username = verified.profile.username
         val cookieNames = verified.embeddedCookies.map { it.name }
         log(
             TAG,

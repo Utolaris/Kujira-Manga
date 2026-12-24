@@ -19,24 +19,13 @@ class DownloadComicWorker(
     override suspend fun getForegroundInfo(): ForegroundInfo = createForegroundInfo()
 
     override suspend fun doWork(): Result {
-        val legacyComicId = inputData.getInt("comicId", -1)
-        if (legacyComicId == -1 && !coordinator.hasRunnableDownloads()) {
-            return Result.success()
-        }
-
-        promoteToForeground()
-
-        val outcome = if (legacyComicId != -1) {
-            coordinator.download(
-                comicId = legacyComicId,
-                batchId = inputData.getString("batchId").orEmpty(),
-                batchTotal = inputData.getInt("batchTotal", 1),
-                runAttemptCount = runAttemptCount,
-            )
-        } else {
-            coordinator.downloadPendingQueue()
-        }
-
+        val outcome = coordinator.runWork(
+            legacyComicId = inputData.getInt("comicId", -1).takeUnless { it == -1 },
+            batchId = inputData.getString("batchId").orEmpty(),
+            batchTotal = inputData.getInt("batchTotal", 1),
+            runAttemptCount = runAttemptCount,
+            promoteToForeground = ::promoteToForeground,
+        )
         return when (outcome) {
             DownloadOutcome.SUCCESS -> Result.success()
             DownloadOutcome.RETRY -> Result.retry()

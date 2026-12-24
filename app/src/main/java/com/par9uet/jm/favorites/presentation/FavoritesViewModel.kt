@@ -277,7 +277,7 @@ class FavoritesViewModel(
                 val modal = _uiState.value.modal as? FavoritesModal.LocalSync ?: return
                 if (modal.accountId != currentAccountId() || !localMode.isLocalMode || localFavoriteOperationGate.isTransitioning()) {
                     dismissModal()
-                } else if (localModeExitScheduler.request()) {
+                } else if (localModeExitScheduler.request(modal.accountId)) {
                     dismissModal()
                 } else {
                     toastManager.showAsync("无法启动收藏同步，请重试")

@@ -1,5 +1,9 @@
 package com.par9uet.jm.update
 
+fun interface ReleaseSource {
+    suspend fun latest(): GithubRelease
+}
+
 data class GithubRelease(
     val version: String,
     val name: String,

@@ -27,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -56,14 +55,13 @@ import com.kizitonwose.calendar.core.DayPosition
 import com.kizitonwose.calendar.core.OutDateStyle
 import com.kizitonwose.calendar.core.daysOfWeek
 import com.kizitonwose.calendar.core.yearMonth
-import com.par9uet.jm.session.SessionReadiness
+import com.par9uet.jm.ui.viewModel.AccountAccess
 import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.navigation.LocalMainNavController
 import com.par9uet.jm.ui.viewModel.UserViewModel
 import kotlinx.coroutines.flow.filter
 import org.koin.compose.viewmodel.koinActivityViewModel
 import java.time.LocalDate
-import kotlin.math.max
 
 private val weekTextMap = mapOf(
     1 to "一",
@@ -98,32 +96,19 @@ fun SignInScreen(
     val startMonth = remember { currentMonth.minusMonths(500) }
     val endMonth = remember { currentMonth.plusMonths(500) }
     val signDataState by userViewModel.signDataState.collectAsState()
-    val signInState by userViewModel.signInState.collectAsState()
-    val signMaxDay by remember {
-        derivedStateOf {
-            signDataState.data?.dateMap?.entries?.fold(mutableListOf(0, 0)) { acc, item ->
-                if (item.value.isSign) {
-                    acc[1] += 1
-                    acc[0] = max(acc[0], acc[1])
-                } else {
-                    acc[1] = 0
-                }
-                acc
-            }?.get(0) ?: 0
+    val submitting by userViewModel.submittingSignIn.collectAsState()
+    val session by userViewModel.signInSession.collectAsState()
+    val localMode by userViewModel.isLocalMode.collectAsState()
+    val signMaxDay = remember(signDataState.data) { signDataState.data?.longestStreak() ?: 0 }
+
+    fun handleSignIn(submit: Boolean) {
+        when (userViewModel.onSignInEvent(submit)) {
+            AccountAccess.BLOCKED -> mainNavController.popBackStack()
+            AccountAccess.LOGIN -> mainNavController.navigate("login")
+            AccountAccess.OPEN, AccountAccess.WAIT -> Unit
         }
     }
-    LaunchedEffect(authState) {
-        if (!userViewModel.allowLoginFeatureOrToast()) {
-            mainNavController.popBackStack()
-            return@LaunchedEffect
-        }
-        when (authState) {
-            SessionReadiness.Authenticated -> userViewModel.getSignInData()
-            SessionReadiness.Unauthenticated -> mainNavController.navigate("login")
-            SessionReadiness.Unknown,
-            SessionReadiness.Restoring -> Unit
-        }
-    }
+    LaunchedEffect(authState, session, localMode) { handleSignIn(submit = false) }
 
     CommonScaffold(title = "每日签到") { topContentPadding, bottomContentPadding ->
         // 不要整页下拉刷新：进入页与签到成功都会 getSignInData，刷新入口重复；
@@ -299,29 +284,17 @@ fun SignInScreen(
                         }
 
                         // 签到按钮
-                        val todayDayOfMonth = today.dayOfMonth
-                        val isTodaySigned = signDataState.data?.dateMap?.get(todayDayOfMonth)?.isSign == true
+                        val isTodaySigned = signDataState.data?.signedOn(today.dayOfMonth) == true
                         Button(
-                            enabled = !signDataState.isLoading && !isTodaySigned,
+                            enabled = !signDataState.isLoading && !submitting && !isTodaySigned,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp),
                             shape = MaterialTheme.shapes.large,
-                            onClick = {
-                                if (!userViewModel.allowLoginFeatureOrToast()) {
-                                    mainNavController.popBackStack()
-                                    return@Button
-                                }
-                                when (authState) {
-                                    SessionReadiness.Authenticated -> userViewModel.signIn()
-                                    SessionReadiness.Unauthenticated -> mainNavController.navigate("login")
-                                    SessionReadiness.Unknown,
-                                    SessionReadiness.Restoring -> Unit
-                                }
-                            }
+                            onClick = { handleSignIn(submit = true) }
                         ) {
                             when {
-                                signInState.isLoading -> {
+                                submitting -> {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -335,6 +308,7 @@ fun SignInScreen(
                                     }
                                 }
                                 isTodaySigned -> Text("今日已签到", style = MaterialTheme.typography.labelLarge)
+                                signDataState.isError -> Text("重试", style = MaterialTheme.typography.labelLarge)
                                 else -> Text("签到", style = MaterialTheme.typography.labelLarge)
                             }
                         }

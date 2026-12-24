@@ -1,16 +1,16 @@
 package com.par9uet.jm.image
 
+import io.github.jukomu.jmcomic.core.constant.JmConstants
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Static JM image-mirror catalog shared by Reader routing and Coil cover fallback. */
-internal val JM_IMAGE_HOSTS = listOf(
-    "cdn-msp.jmapiproxy1.cc",
-    "cdn-msp.jmapiproxy2.cc",
-    "cdn-msp2.jmapiproxy2.cc",
-    "cdn-msp3.jmapiproxy2.cc",
-    "cdn-msp.jmapinodeudzn.net",
-    "cdn-msp3.jmapinodeudzn.net",
+/** Known image origins, aligned with upstream JmConstants.DEFAULT_IMAGE_DOMAINS. */
+internal val JM_IMAGE_HOSTS: List<String> = JmConstants.DEFAULT_IMAGE_DOMAINS.toList()
+
+private val jmCdn = Regex(
+    """(cdn-msp\d*|tencent)\.(jmapiproxy\d+\.cc|jmapinode[a-z0-9]+\.net|jmdanjonproxy\.(vip|xyz))"""
 )
+
+internal fun isJmImageHost(host: String) = host in JM_IMAGE_HOSTS || jmCdn.matches(host)
 
 internal fun normalizeJmImageHost(raw: String?): String? {
     val value = raw?.trim()?.trimEnd('/').orEmpty()

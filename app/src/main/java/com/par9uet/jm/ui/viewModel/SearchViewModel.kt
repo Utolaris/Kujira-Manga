@@ -6,6 +6,9 @@ import androidx.paging.Pager
 import com.par9uet.jm.ui.pagingSource.remotePagingConfig
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.par9uet.jm.contentfilter.SearchQuerySyntax
+import com.par9uet.jm.contentfilter.normalizeSearchExcludedTags
+import com.par9uet.jm.contentfilter.parseSearchSyntax
 import com.par9uet.jm.data.models.Comic
 import com.par9uet.jm.data.models.ComicSearchOrderFilter
 import com.par9uet.jm.repository.ComicRepository
@@ -40,7 +43,6 @@ class SearchViewModel(
     val misc = miscSettingsPreferences.misc
     val blockedTags = contentPreferences.blockedTags
 
-    fun addHistoryItem(item: String) = historySearchManager.addItem(item)
     fun clearHistory() = historySearchManager.clear()
 
     private val _searchComicFilterState = MutableStateFlow(SearchComicFilter())
@@ -177,25 +179,36 @@ class SearchViewModel(
         _searchComicFilterState.value = next.copy(revision = current.revision + 1L)
     }
 
-    /**
-     * Called when the user submits the search editor. Unlike [changeSearchComicContent] - which the
-     * result destination replays on every re-entry and therefore must stay idempotent - this always
-     * asks for a fresh load, so repeating the exact same query surfaces a network failure instead of
-     * silently re-rendering the results that are still cached in this ViewModel.
-     */
-    fun submitSearch(searchContent: String, excludedTags: List<String>) {
+    /** Prefer the last result on return, falling back to the incoming route on first entry. */
+    fun editorQuery(initialText: String, initialTags: List<String>): SearchQuerySyntax {
+        val current = searchComicFilterState.value
+        val parsed = parseSearchSyntax(current.searchContent.ifBlank { initialText })
+        val tags = current.excludedTags.ifEmpty { initialTags }
+        return parsed.copy(excludes = mergeExclusions(parsed.excludes, tags))
+    }
+
+    fun mergeExclusions(selected: List<String>, additions: List<String>): List<String> =
+        normalizeSearchExcludedTags(selected + additions)
+
+    /** Only an explicit submission records history and invalidates a repeated query. */
+    fun submitSearch(searchContent: String, excludedTags: List<String>): SearchQuerySyntax? {
+        val parsed = parseSearchSyntax(searchContent)
+        if (parsed.editableContent.isBlank()) return null
+        val query = parsed.copy(excludes = mergeExclusions(excludedTags, parsed.excludes))
+        historySearchManager.addItem(query.editableContent)
         _searchComicIdState.update { null }
         val current = _searchComicFilterState.value
         log(
             "SearchViewModel",
-            "submitSearch blank=${searchContent.isBlank()} excluded=${excludedTags.size}",
+            "submitSearch excluded=${query.excludes.size}",
         )
         // 显式重搜的同一查询也视为新浏览：Pager 缓存作废（重复搜索必须真实触网），
         // 位置记录一并清掉，下次进入从顶部开始。
-        val nextFilter = current.copy(searchContent = searchContent, excludedTags = excludedTags)
+        val nextFilter = current.copy(searchContent = query.editableContent, excludedTags = query.excludes)
         searchPagersByQuery.remove(nextFilter.queryKey())
         listPositionMemory.clear(searchListPositionKey(nextFilter.queryKey()))
         _searchComicFilterState.value = nextFilter.copy(revision = current.revision + 1L)
+        return query
     }
 
     private fun updateSearchFilter(next: SearchComicFilter) {

@@ -47,6 +47,15 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModelTest {
+    @Test
+    fun `home and related grids filter before deduplicating by id`() {
+        val blocked = Comic.create(1, "blocked", emptyList(), tagList = listOf("CAT"))
+        val visible = Comic.create(1, "visible", emptyList())
+        val items = listOf(blocked, visible, visible)
+        assertEquals(listOf(visible), visibleGridComics(items, listOf("cat")))
+        assertEquals(listOf(blocked), visibleGridComics(items, emptyList()))
+    }
+
 
     private val unreadStatus = object : com.par9uet.jm.notification.model.NotificationUnreadStatus {
         override val hasUnread = kotlinx.coroutines.flow.MutableStateFlow(false)

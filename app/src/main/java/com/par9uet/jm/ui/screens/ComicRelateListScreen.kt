@@ -15,7 +15,7 @@ import com.par9uet.jm.ui.components.CommonScaffold
 import com.par9uet.jm.ui.components.adaptiveComicGridCells
 import com.par9uet.jm.ui.components.comicGridMinCellSize
 import com.par9uet.jm.ui.viewModel.ComicDetailViewModel
-import com.par9uet.jm.contentfilter.filterBlockedTags
+import com.par9uet.jm.ui.viewModel.visibleGridComics
 import org.koin.compose.viewmodel.koinActivityViewModel
 
 @Composable
@@ -27,10 +27,7 @@ fun ComicRelateListScreen(
     CommonScaffold(title = "相关本子") { topContentPadding, bottomContentPadding ->
         if (comicDetailState.data != null) {
             val relateList = remember(comicDetailState.data, blockedTags) {
-                comicDetailState.data?.relateComicList
-                    ?.filterBlockedTags(blockedTags)
-                    ?.distinctBy { it.id }
-                    ?: emptyList()
+                visibleGridComics(comicDetailState.data?.relateComicList.orEmpty(), blockedTags)
             }
             LazyVerticalGrid(
                 columns = adaptiveComicGridCells(minSize = comicGridMinCellSize()),

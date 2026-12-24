@@ -1,11 +1,14 @@
 package com.par9uet.jm.startup
 
 import com.par9uet.jm.core.ToastManager
+import com.par9uet.jm.core.concurrent.BackgroundWork
 import com.par9uet.jm.core.concurrent.ForegroundWork
+import com.par9uet.jm.core.model.ConnectionModeStatus
 import com.par9uet.jm.core.model.User
 import com.par9uet.jm.core.network.NetWorkResult
 import com.par9uet.jm.data.models.LocalSetting
 import com.par9uet.jm.di.UserManagerFavoriteSession
+import com.par9uet.jm.di.startupModule
 import com.par9uet.jm.favorites.FakeConnectionMode
 import com.par9uet.jm.favorites.fakeNightPrompt
 import com.par9uet.jm.favorites.sync.FavoriteAutoSyncCoordinator
@@ -30,6 +33,7 @@ import com.par9uet.jm.storage.StorageWriteResult
 import com.par9uet.jm.storage.UserStorage
 import java.lang.reflect.Proxy
 import java.lang.reflect.Type
+import kotlin.coroutines.EmptyCoroutineContext
 import com.par9uet.jm.cache.CacheSize
 import com.par9uet.jm.cache.CacheFiles
 import com.par9uet.jm.cache.CacheCleanupOperations
@@ -43,6 +47,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -187,12 +192,41 @@ class ColdStartFavoriteSyncTest {
         } finally { environment.application.close() }
     }
 
+    @Test fun `cold sign-in waits for verification and only committed manual logins trigger another check`() = runTest {
+        val foreground = ForegroundWork().apply { update("scroll", true) }
+        val env = environment(foregroundWork = foreground)
+        try {
+            env.startup.start()
+            advanceTimeBy(4_000)
+            assertEquals(0, env.signChecks[0])
+            env.probeReady.complete(Unit)
+            advanceTimeBy(3_001)
+            assertEquals(1, env.signChecks[0])
+            foreground.update("scroll", false)
+            env.startup.start()
+            val manager = env.application.koin.get<UserManager>()
+            manager.login("saved", "test", manual = false)
+            runCurrent()
+            manager.login("failed", "test")
+            runCurrent()
+            assertEquals(1, env.signChecks[0])
+            manager.login("new", "test")
+            runCurrent()
+            assertEquals(2, env.signChecks[0])
+            env.application.koin.get<LocalSettingManager>().markAutoSignInDate(8, java.time.LocalDate.now().toString())
+            manager.login("new", "test")
+            runCurrent()
+            assertEquals(3, env.signChecks[0])
+        } finally { env.application.close() }
+    }
+
     private data class Environment(
         val application: org.koin.core.KoinApplication,
         val startup: PostStartupCoordinator,
         val controller: FavoriteSyncController,
         val probeReady: CompletableDeferred<Unit>,
         val probes: IntArray,
+        val signChecks: IntArray,
         val requests: MutableList<Int>,
         val unreadRequests: IntArray,
         val cacheScans: IntArray,
@@ -231,10 +265,19 @@ class ColdStartFavoriteSyncTest {
             _, method, _ -> error("Unexpected ${method.name}")
         } as UserRepository
         val probes = intArrayOf(0)
+        val signChecks = intArrayOf(0)
         val probeReady = CompletableDeferred<Unit>()
         val repository = object : UserRepository by unused {
-            override suspend fun getSignData(userId: Int): NetWorkResult<com.par9uet.jm.core.model.SignInData> =
-                NetWorkResult.Error("No sign-in data in this fixture")
+            override suspend fun login(username: String, password: String): NetWorkResult<com.par9uet.jm.session.CandidateSession> {
+                if (username == "failed") return NetWorkResult.Error("failed")
+                val user = User.create().copy(id = if (username == "new") 8 else 7, username = username)
+                return NetWorkResult.Success(com.par9uet.jm.session.CandidateSession(user.profile(), cookies.get()))
+            }
+            override fun activateVerifiedSession(verified: com.par9uet.jm.session.CandidateSession, identity: User) = true
+            override suspend fun getSignData(userId: Int): NetWorkResult<com.par9uet.jm.core.model.SignInData> {
+                signChecks[0]++
+                return NetWorkResult.Error("No sign-in data in this fixture")
+            }
             override suspend fun probeActiveSession(): NetWorkResult<Unit> {
                 probes[0]++
                 probeReady.await()
@@ -256,8 +299,8 @@ class ColdStartFavoriteSyncTest {
         )
         val remote = RemoteConfigManager(RemoteSettingFetch { NetWorkResult.Error("unused") }, object : RemoteConfigStore {
             override fun <T> get(key: String, type: Type): T? = null
-            override fun <T> set(key: String, value: T) = Unit
-        })
+            override fun <T> set(key: String, value: T) = true
+        }, MutableStateFlow("a"), backgroundScope)
         val home = StartupHomeLoad().apply { track(backgroundScope.launch { homeReady.await() }) }
         val unreadRequests = intArrayOf(0)
         val source = Proxy.newProxyInstance(NotificationSource::class.java.classLoader, arrayOf(NotificationSource::class.java)) {
@@ -278,19 +321,22 @@ class ColdStartFavoriteSyncTest {
         }
         val cache = StartupCacheCleanup(files, settings, CacheCleanupOperations(files, {}, {}, {}))
         val application = koinApplication {
-            modules(module {
+            modules(startupModule, module {
+                single { backgroundScope }
+                single { BackgroundWork(StandardTestDispatcher(testScheduler), EmptyCoroutineContext) }
+                single { foregroundWork }
                 single { settings }
                 single { unread }
                 single { cache }
                 single { home }
                 single { manager }
-                single { modeGate }
+                single<ConnectionModeStatus> { modeGate }
                 single { DohManager(settings, settings) }
                 single { remote }
                 single { ToastManager() }
                 single<FavoriteSyncRequester> { controller }
             })
         }
-        return Environment(application, PostStartupCoordinator(backgroundScope, application.koin, foregroundWork = foregroundWork), controller, probeReady, probes, requests, unreadRequests, cacheScans)
+        return Environment(application, application.koin.get(), controller, probeReady, probes, signChecks, requests, unreadRequests, cacheScans)
     }
 }

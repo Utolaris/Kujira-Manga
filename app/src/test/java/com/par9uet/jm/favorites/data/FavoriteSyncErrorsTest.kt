@@ -1,5 +1,6 @@
 package com.par9uet.jm.favorites.data
 
+import com.par9uet.jm.utils.causeChainText
 import com.par9uet.jm.core.SessionRecoveryException
 import com.par9uet.jm.core.model.LOCAL_MODE_UNAVAILABLE_MESSAGE
 import com.par9uet.jm.core.network.AuthFailure

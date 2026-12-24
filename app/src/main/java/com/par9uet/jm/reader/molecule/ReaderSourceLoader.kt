@@ -1,11 +1,10 @@
 package com.par9uet.jm.reader.molecule
 
 import com.par9uet.jm.core.network.TrafficPaused
-import com.par9uet.jm.reader.MAX_VISIBLE_SOURCE_ATTEMPTS
 import com.par9uet.jm.reader.READER_MAX_SOURCE_BYTES
 import com.par9uet.jm.reader.ReaderBackgroundPreempted
 import com.par9uet.jm.reader.ReaderImageException
-import com.par9uet.jm.reader.ReaderImageHostManager
+import com.par9uet.jm.image.FixedImageSource
 import com.par9uet.jm.reader.ReaderInFlightLease
 import com.par9uet.jm.reader.ReaderInFlightRegistry
 import com.par9uet.jm.reader.ReaderLoadHandle
@@ -13,7 +12,6 @@ import com.par9uet.jm.reader.ReaderNetworkPermit
 import com.par9uet.jm.reader.ReaderNetworkScheduler
 import com.par9uet.jm.reader.ReaderPage
 import com.par9uet.jm.reader.ReaderPageKey
-import com.par9uet.jm.reader.ReaderRemoteAttempt
 import com.par9uet.jm.reader.ReaderRemoteFetcher
 import com.par9uet.jm.reader.ReaderRemoteObserver
 import com.par9uet.jm.reader.ReaderRequestPriority
@@ -21,7 +19,6 @@ import com.par9uet.jm.reader.ReaderVisibleRequestTracker
 import com.par9uet.jm.reader.atom.ReaderImageDiskCache
 import com.par9uet.jm.reader.atom.ReaderSourceFile
 import com.par9uet.jm.reader.readerCacheKey
-import com.par9uet.jm.reader.readerVisibleSourcePolicy
 import com.par9uet.jm.reader.validateReaderSourceFile
 import java.io.File
 import java.io.FileOutputStream
@@ -47,7 +44,7 @@ internal class ReaderSourceLoader(
     visibleRequestTracker: ReaderVisibleRequestTracker,
     private val diskCache: ReaderImageDiskCache,
     private val networkScheduler: ReaderNetworkScheduler,
-    private val imageHostManager: ReaderImageHostManager,
+    private val imageSource: FixedImageSource,
     httpClient: OkHttpClient,
     remoteObserver: ReaderRemoteObserver,
 ) {
@@ -177,62 +174,19 @@ internal class ReaderSourceLoader(
         }
 
         suspend fun fetchRemote(): ReaderSourceFile {
-            val urls = imageHostManager.orderedImageUrls(page.originSrc)
-            if (urls.isEmpty()) throw ReaderImageException("图片地址为空")
-            // 可见页首图直接发起真实 GET，避免三主机 HEAD 预热抢占 DNS/握手；仅在后台预取时顺带预热。
-            if (!handle.isVisible) {
-                imageHostManager.warmImageConnections(page.originSrc)
-            }
-            var lastError: Throwable? = null
-            val attemptedUrls = LinkedHashSet<String>()
-            val visiblePolicy = readerVisibleSourcePolicy(
-                orderedUrls = urls,
-                fastestKnownLatencyMillis = imageHostManager.preferredLatencyMillis(),
-                singleNetworkSlot = !networkScheduler.allowsConcurrentRequests,
+            val url = imageSource.pageUrl(page.originSrc)
+            if (url.isBlank()) throw ReaderImageException("图片地址为空")
+            val attempt = remoteFetcher.fetch(
+                url = url,
+                acquirePermit = { acquireNetworkPermit(handle) },
+                shouldPreempt = { !handle.isVisible && handle.hasVisibleRequest },
+            ).getOrThrow()
+            return diskCache.transientSource(
+                pageKey = page.key,
+                file = attempt.file,
+                generation = generation,
+                persistAfterValidation = persistSourceCache,
             )
-            var remainingUrls = if (handle.isVisible) visiblePolicy.urls else urls
-            if (handle.isVisible && visiblePolicy.hedgeEnabled) {
-                val hedgedPair = visiblePolicy.urls.take(2)
-                attemptedUrls += hedgedPair
-                try {
-                    val winner = fetchRemoteHedged(
-                        primaryUrl = hedgedPair[0],
-                        secondaryUrl = hedgedPair[1],
-                        delayMillis = visiblePolicy.hedgeDelayMillis,
-                        handle = handle,
-                    )
-                    return diskCache.transientSource(
-                        pageKey = page.key,
-                        file = winner.file,
-                        generation = generation,
-                        persistAfterValidation = persistSourceCache,
-                    )
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: ReaderBackgroundPreempted) {
-                    throw error
-                } catch (error: Throwable) {
-                    if (error is TrafficPaused) throw error
-                    lastError = error
-                    remainingUrls = urls.filterNot(attemptedUrls::contains)
-                }
-            }
-            for (url in remainingUrls) {
-                if (handle.isVisible && attemptedUrls.size >= MAX_VISIBLE_SOURCE_ATTEMPTS) break
-                if (!attemptedUrls.add(url)) continue
-                val attempt = fetchRemoteCandidate(url, handle)
-                attempt.getOrNull()?.let { winner ->
-                    return diskCache.transientSource(
-                        pageKey = page.key,
-                        file = winner.file,
-                        generation = generation,
-                        persistAfterValidation = persistSourceCache,
-                    )
-                }
-                lastError = attempt.exceptionOrNull() ?: lastError
-                if (lastError is TrafficPaused) throw lastError
-            }
-            throw lastError ?: ReaderImageException("网络错误")
         }
 
         if (preferFallback && !handle.isVisible) {
@@ -272,28 +226,6 @@ internal class ReaderSourceLoader(
         }
         throw ReaderImageException("网络错误", networkError)
     }
-
-    private suspend fun fetchRemoteCandidate(
-        url: String,
-        handle: ReaderLoadHandle,
-    ): Result<ReaderRemoteAttempt> = remoteFetcher.fetch(
-        url = url,
-        acquirePermit = { acquireNetworkPermit(handle) },
-        shouldPreempt = { !handle.isVisible && handle.hasVisibleRequest },
-    )
-
-    private suspend fun fetchRemoteHedged(
-        primaryUrl: String,
-        secondaryUrl: String,
-        delayMillis: Long,
-        handle: ReaderLoadHandle,
-    ): ReaderRemoteAttempt = remoteFetcher.fetchHedged(
-        primaryUrl = primaryUrl,
-        secondaryUrl = secondaryUrl,
-        delayMillis = delayMillis,
-        acquirePermit = { acquireNetworkPermit(handle) },
-        shouldPreempt = { !handle.isVisible && handle.hasVisibleRequest },
-    )
 
     private suspend fun acquireNetworkPermit(handle: ReaderLoadHandle): ReaderNetworkPermit =
         networkScheduler.acquire(

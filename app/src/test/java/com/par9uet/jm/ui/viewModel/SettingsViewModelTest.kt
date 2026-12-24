@@ -49,11 +49,13 @@ class SettingsViewModelTest {
 
     private class InMemoryPersistence : LocalSettingPersistence {
         var stored: LocalSetting? = null
+        var writable = true
         var persistCalls = 0
         override fun load() = stored?.let { LocalSettingLoadResult.Success(it) }
             ?: LocalSettingLoadResult.Missing
         override fun persist(localSetting: LocalSetting): StorageWriteResult {
             persistCalls++
+            if (!writable) return StorageWriteResult.TemporaryUnavailable
             stored = localSetting
             return StorageWriteResult.Success
         }
@@ -101,6 +103,21 @@ class SettingsViewModelTest {
             toastManager = com.par9uet.jm.core.ToastManager(),
         )
         return vm to persistence
+    }
+
+    @Test
+    fun `template editing normalizes tags and only confirms durable changes`() {
+        val (vm, persistence) = buildViewModel()
+        val tags = vm.addTemplateTag(listOf("Cat"), " cat ")
+        assertEquals(listOf("Cat"), tags)
+        assertEquals(false, vm.saveBlockedTagTemplate(null, "", listOf(" ")))
+        assertEquals(0, persistence.persistCalls)
+        assertEquals(true, vm.saveBlockedTagTemplate(null, " ", tags))
+        assertEquals("排除模板 1", vm.blockedTagTemplates.value.single().name)
+        persistence.writable = false
+        assertEquals(false, vm.saveBlockedTagTemplate(0, "new", listOf("dog")))
+        assertEquals(false, vm.removeBlockedTagTemplate(0))
+        assertEquals(tags, vm.blockedTagTemplates.value.single().tagList)
     }
 
     @Test

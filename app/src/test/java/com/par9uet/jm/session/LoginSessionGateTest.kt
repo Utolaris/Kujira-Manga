@@ -1,6 +1,6 @@
 package com.par9uet.jm.session
 
-import com.par9uet.jm.retrofit.model.LoginResponse
+import com.par9uet.jm.core.model.User
 import okhttp3.Cookie
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,7 +23,7 @@ class LoginSessionGateTest {
     }
 
     private fun candidate(cookies: List<Cookie>) = CandidateSession(
-        LoginResponse(7, "A", "", "", "0", 0, "M", 1, 100, 0, 0.0, 100),
+        User.create().copy(id = 7, username = "A").profile(),
         cookies,
     )
 

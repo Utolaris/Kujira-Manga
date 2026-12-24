@@ -30,7 +30,8 @@ class EmbeddedDinnerApiTest {
             val timestamp = requireNotNull(request.header("Tokenparam")).substringBefore(',')
             assertEquals(OfficialApiSignature.token(timestamp), request.header("Token"))
             val payload = if (request.url.encodedPath == "/blogs") """{"count":25,"list":[]}""" else """{"info":{"content":"<p>正文</p>"}}"""
-            val encoded = encryptOfficialResponse(payload, timestamp)
+            val secret = if (request.url.encodedPath == "/blogs") OfficialApiSignature.SECRET else OfficialApiSignature.FALLBACK_SECRET
+            val encoded = encryptOfficialResponse(payload, timestamp, secret)
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"code":200,"data":"$encoded"}""".toResponseBody("application/json".toMediaType())).build()
         }.build()

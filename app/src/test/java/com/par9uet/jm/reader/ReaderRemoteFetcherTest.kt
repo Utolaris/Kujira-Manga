@@ -47,7 +47,6 @@ class ReaderRemoteFetcherTest {
         val fetcher = fetcher(object : ReaderRemoteObserver {
             override fun onResponseHeaders(
                 url: String,
-                candidate: ReaderRemoteCandidate,
                 elapsedMillis: Long,
                 httpCode: Int,
             ) {
@@ -55,10 +54,8 @@ class ReaderRemoteFetcherTest {
             }
         })
         load = async(start = CoroutineStart.LAZY) {
-            fetcher.fetchHedged(
-                primaryUrl = primary.url("/primary").toString(),
-                secondaryUrl = primary.url("/secondary").toString(),
-                delayMillis = 5_000L,
+            fetcher.fetch(
+                url = primary.url("/primary").toString(),
                 acquirePermit = {
                     held.incrementAndGet()
                     ReaderNetworkPermit { held.decrementAndGet() }
@@ -72,197 +69,22 @@ class ReaderRemoteFetcherTest {
     }
 
     @Test
-    fun fastHeadersAndSlowBodyDoNotStartSecondary() = runBlocking {
-        val primary = server(
-            MockResponse.Builder()
-                .code(200)
-                .headersDelay(20L, TimeUnit.MILLISECONDS)
-                .bodyDelay(500L, TimeUnit.MILLISECONDS)
-                .body("PRIMARY")
-                .build(),
+    fun failedGetDoesNotProbeOrTryAnotherHost() = runBlocking {
+        val server = server(MockResponse.Builder().code(404).build())
+        val result = fetcher().fetch(server.url("/missing").toString(), ::unboundedPermit) { false }
+        assertTrue(result.isFailure)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals(null, request.headers["X-Requested-With"])
+        assertEquals(
+            com.par9uet.jm.network.DeviceWebViewUserAgent.currentOrChromeFallback(),
+            request.headers["User-Agent"],
         )
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
-        val filesCreated = AtomicInteger()
-        val secondaryStarted = AtomicInteger()
-        val fetcher = fetcher(
-            observer = object : ReaderRemoteObserver {
-                override fun onHedgeSecondaryStarted() {
-                    secondaryStarted.incrementAndGet()
-                }
-            },
-            filesCreated = filesCreated,
-        )
-
-        val result = withTimeout(3_000L) {
-            fetcher.fetchHedged(
-                primaryUrl = primary.url("/media/photos/1/1.webp").toString(),
-                secondaryUrl = secondary.url("/media/photos/1/1.webp").toString(),
-                delayMillis = 100L,
-                acquirePermit = ::unboundedPermit,
-                shouldPreempt = { false },
-            )
-        }
-
-        assertEquals("PRIMARY", result.file.readText())
-        assertEquals(1, primary.requestCount)
-        assertEquals(0, secondary.requestCount)
-        assertEquals(1, filesCreated.get())
-        assertEquals(0, secondaryStarted.get())
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun queuedSecondaryIsNotCountedUntilItsHttpCallIsEnqueued() = runBlocking {
-        val primary = server(
-            MockResponse.Builder()
-                .code(200)
-                .headersDelay(150L, TimeUnit.MILLISECONDS)
-                .body("PRIMARY")
-                .build(),
-        )
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
-        val scheduler = ReaderNetworkScheduler(totalConcurrency = 1, initialBackgroundConcurrency = 1)
-        val secondaryStarted = AtomicInteger()
-        val fetcher = fetcher(
-            observer = object : ReaderRemoteObserver {
-                override fun onHedgeSecondaryStarted() {
-                    secondaryStarted.incrementAndGet()
-                }
-            },
-        )
-
-        val result = fetcher.fetchHedged(
-            primaryUrl = primary.url("/media/photos/queued.webp").toString(),
-            secondaryUrl = secondary.url("/media/photos/queued.webp").toString(),
-            delayMillis = 50L,
-            acquirePermit = {
-                scheduler.acquire(
-                    isVisible = { true },
-                    hasVisibleRequest = { true },
-                )
-            },
-            shouldPreempt = { false },
-        )
-
-        assertEquals("PRIMARY", result.file.readText())
-        assertEquals(0, secondary.requestCount)
-        assertEquals(0, secondaryStarted.get())
-    }
-
-    @Test
-    fun slowPrimaryHeadersStartSecondaryAndCancelPrimaryCall() = runBlocking {
-        val primary = server(
-            MockResponse.Builder()
-                .code(200)
-                .headersDelay(600L, TimeUnit.MILLISECONDS)
-                .body("PRIMARY")
-                .build(),
-        )
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
-        val calls = ConcurrentHashMap<String, Call>()
-        val secondaryStarted = AtomicInteger()
-        val fetcher = fetcher(
-            observer = object : ReaderRemoteObserver {
-                override fun onRequestStarted(
-                    url: String,
-                    candidate: ReaderRemoteCandidate,
-                    call: Call,
-                ) {
-                    calls[url] = call
-                }
-
-                override fun onHedgeSecondaryStarted() {
-                    secondaryStarted.incrementAndGet()
-                }
-            },
-        )
-        val primaryUrl = primary.url("/media/photos/2/1.webp").toString()
-
-        val result = withTimeout(3_000L) {
-            fetcher.fetchHedged(
-                primaryUrl = primaryUrl,
-                secondaryUrl = secondary.url("/media/photos/2/1.webp").toString(),
-                delayMillis = 100L,
-                acquirePermit = ::unboundedPermit,
-                shouldPreempt = { false },
-            )
-        }
-
-        assertEquals("SECONDARY", result.file.readText())
-        assertEquals(1, secondary.requestCount)
-        assertEquals(1, secondaryStarted.get())
-        assertTrue(calls.getValue(primaryUrl).isCanceled())
-    }
-
-    @Test
-    fun immediateHttpFailureFallsBackWithoutWaitingForHedgeDelay() = runBlocking {
-        val primary = server(MockResponse.Builder().code(500).build())
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
-        val fetcher = fetcher()
-        val startedAt = System.nanoTime()
-
-        val result = withTimeout(3_000L) {
-            fetcher.fetchHedged(
-                primaryUrl = primary.url("/media/photos/3/1.webp").toString(),
-                secondaryUrl = secondary.url("/media/photos/3/1.webp").toString(),
-                delayMillis = 500L,
-                acquirePermit = ::unboundedPermit,
-                shouldPreempt = { false },
-            )
-        }
-        val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-
-        assertEquals("SECONDARY", result.file.readText())
-        assertEquals(1, primary.requestCount)
-        assertEquals(1, secondary.requestCount)
-        assertTrue("fallback waited for the full hedge delay: ${elapsedMillis}ms", elapsedMillis < 400L)
-    }
-
-    @Test
-    fun hedgeCreatesOnlyWinnerFileAndCancelsLoser() = runBlocking {
-        val primary = server(
-            MockResponse.Builder()
-                .code(200)
-                .headersDelay(500L, TimeUnit.MILLISECONDS)
-                .body("PRIMARY")
-                .build(),
-        )
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
-        val calls = ConcurrentHashMap<String, Call>()
-        val filesCreated = AtomicInteger()
-        val loserCanceled = AtomicInteger()
-        val observer = object : ReaderRemoteObserver {
-            override fun onRequestStarted(
-                url: String,
-                candidate: ReaderRemoteCandidate,
-                call: Call,
-            ) {
-                calls[url] = call
-            }
-
-            override fun onHedgeLoserCanceled() {
-                loserCanceled.incrementAndGet()
-            }
-        }
-        val fetcher = fetcher(observer, filesCreated)
-        val primaryUrl = primary.url("/media/photos/4/1.webp").toString()
-
-        val result = fetcher.fetchHedged(
-            primaryUrl = primaryUrl,
-            secondaryUrl = secondary.url("/media/photos/4/1.webp").toString(),
-            delayMillis = 50L,
-            acquirePermit = ::unboundedPermit,
-            shouldPreempt = { false },
-        )
-
-        assertEquals("SECONDARY", result.file.readText())
-        assertEquals(1, filesCreated.get())
-        assertEquals(1, temporaryFolder.root.listFiles().orEmpty().count { it.isFile })
-        assertEquals(1, loserCanceled.get())
-        assertTrue(calls.getValue(primaryUrl).isCanceled())
-    }
-
-    @Test
-    fun backgroundPreemptionReleasesSlotForVisibleHedge() = runBlocking {
+    fun backgroundPreemptionReleasesSlotForVisiblePage() = runBlocking {
         val background = server(
             MockResponse.Builder()
                 .code(200)
@@ -277,7 +99,6 @@ class ReaderRemoteFetcherTest {
                 .body("PRIMARY")
                 .build(),
         )
-        val secondary = server(MockResponse.Builder().code(200).body("SECONDARY").build())
         val scheduler = ReaderNetworkScheduler(totalConcurrency = 2, initialBackgroundConcurrency = 1)
         val hasVisible = AtomicBoolean(false)
         val calls = ConcurrentHashMap<String, Call>()
@@ -311,10 +132,8 @@ class ReaderRemoteFetcherTest {
 
         hasVisible.set(true)
         val result = withTimeout(3_000L) {
-            fetcher.fetchHedged(
-                primaryUrl = primary.url("/media/photos/visible.webp").toString(),
-                secondaryUrl = secondary.url("/media/photos/visible.webp").toString(),
-                delayMillis = 100L,
+            fetcher.fetch(
+                url = primary.url("/media/photos/visible.webp").toString(),
                 acquirePermit = {
                     scheduler.acquire(
                         isVisible = { true },
@@ -325,10 +144,10 @@ class ReaderRemoteFetcherTest {
             )
         }
 
-        assertEquals("SECONDARY", result.file.readText())
+        assertEquals("PRIMARY", result.getOrThrow().file.readText())
         withTimeout(1_000L) { preempted.await() }
         backgroundJob.await()
-        assertEquals(1, secondary.requestCount)
+        assertEquals(1, primary.requestCount)
         assertTrue(calls.getValue(backgroundUrl).isCanceled())
         assertEquals(2, filesCreated.get())
         assertEquals(1, temporaryFolder.root.listFiles().orEmpty().count { it.isFile })
@@ -379,55 +198,6 @@ class ReaderRemoteFetcherTest {
         scope.cancel()
     }
 
-    @Test
-    fun hedgeWinnerBodyFailureFallsBackToSecondaryCandidate() = runBlocking {
-        val primary = server(
-            MockResponse.Builder()
-                .code(200)
-                .headersDelay(120L, TimeUnit.MILLISECONDS)
-                .body("CORRUPT_PRIMARY")
-                .build(),
-        )
-        val secondary = MockWebServer().also { s ->
-            s.enqueue(
-                MockResponse.Builder()
-                    .code(200)
-                    .headersDelay(400L, TimeUnit.MILLISECONDS)
-                    .body("SECONDARY_CANCELED")
-                    .build(),
-            )
-            s.enqueue(MockResponse.Builder().code(200).body("SECONDARY_RECOVERED").build())
-            s.start()
-            servers += s
-        }
-        val fetcher = ReaderRemoteFetcher(
-            client = OkHttpClient.Builder()
-                .connectTimeout(2L, TimeUnit.SECONDS)
-                .readTimeout(2L, TimeUnit.SECONDS)
-                .callTimeout(3L, TimeUnit.SECONDS)
-                .build(),
-            createTemporary = {
-                File(temporaryFolder.root, "fallback-${System.nanoTime()}.tmp").apply { createNewFile() }
-            },
-            discardTemporary = File::delete,
-            validateTemporary = { file -> check(file.readText() != "CORRUPT_PRIMARY") },
-            maxSourceBytes = 2L * 1024L * 1024L,
-            readChunkBytes = 1_024,
-        )
-
-        val result = withTimeout(3_000L) {
-            fetcher.fetchHedged(
-                primaryUrl = primary.url("/media/photos/5/1.webp").toString(),
-                secondaryUrl = secondary.url("/media/photos/5/1.webp").toString(),
-                delayMillis = 30L,
-                acquirePermit = ::unboundedPermit,
-                shouldPreempt = { false },
-            )
-        }
-
-        assertEquals("SECONDARY_RECOVERED", result.file.readText())
-    }
-
     private fun server(response: MockResponse): MockWebServer = MockWebServer().also { server ->
         server.enqueue(response)
         server.start()
@@ -460,7 +230,6 @@ class ReaderRemoteFetcherTest {
         object : ReaderRemoteObserver {
             override fun onRequestStarted(
                 url: String,
-                candidate: ReaderRemoteCandidate,
                 call: Call,
             ) {
                 calls[url] = call

@@ -11,7 +11,6 @@ cd "$PROJECT_DIR"
 # "Invalid https.proxyPort '', using default 443" 警告，且并未真正清掉代理。
 # 本仓库 gradle.properties 不配代理；若环境代理干扰构建，用
 # ~/.gradle/gradle.properties 或显式 JAVA_OPTS，不要在本脚本塞空系统属性。
-GRADLE_FLAGS=""
 DEBUG_APPLICATION_ID="kujira.manga.debug"
 RELEASE_APPLICATION_ID="kujira.manga"
 TEST_PACKAGE="kujira.manga.debug.test"
@@ -402,6 +401,36 @@ install_debug_target() {
   return "$rc"
 }
 
+# AGP 指定本次产物；目录中可能留有其他版本，不能按修改时间猜。
+built_debug_apk() {
+  python3 - "$1" "$DEBUG_APPLICATION_ID" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_text(errors="replace")
+metadata = Path("app/build/outputs/apk/debug/output-metadata.json")
+try:
+    if not set(log.splitlines()).intersection({
+        "> Task :app:packageDebug", "> Task :app:packageDebug UP-TO-DATE", "> Task :app:packageDebug FROM-CACHE",
+    }):
+        raise ValueError("missing :app:packageDebug task")
+    manifest = json.loads(metadata.read_text())
+    if manifest["variantName"] != "debug" or manifest["applicationId"] != sys.argv[2]:
+        raise ValueError("unexpected debug variant or application ID")
+    element, = manifest["elements"]
+    name = element["outputFile"]
+    apk = metadata.parent / name
+    if apk.name != name or apk.suffix != ".apk" or not apk.is_file():
+        raise ValueError("invalid debug APK output")
+    if not apk.stat().st_size:
+        raise ValueError("empty debug APK")
+    print(apk)
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f"[ERROR] No valid debug APK: {error}")
+PYTHON
+}
+
 cmd_install_debug() {
   local targets serial apk apk_name failed=0 count=0 index=0 elapsed frame=0 running started
   local build_log="build/install-debug-build.log" install_log="build/install-debug-install.log" log_dir
@@ -422,16 +451,20 @@ cmd_install_debug() {
   done
   require_gradle_jdk
 
+  local build_root
+  build_root="$(python3 "$SCRIPT_DIR/debug-worktree.py")" || return 1
+  cd "$build_root" || return 1
+  mkdir -p build
+  log_dir="$(mktemp -d build/install-debug-install.XXXXXX)"
+  echo "构建目录：$build_root"
   if ! run_with_progress "正在构建" "$build_log" \
-      ./gradlew $GRADLE_FLAGS assembleDebug --console=plain; then
+      ./gradlew :app:assembleDebug --build-cache --configuration-cache --console=plain; then
     return 1
   fi
   echo "构建完成，耗时 ${LAST_DURATION_SEC} 秒"
 
-  apk="$(latest_apk app/build/outputs/apk/debug)"
-  [ -n "$apk" ] || { echo "[ERROR] debug APK not found under app/build/outputs/apk/debug" >&2; return 1; }
+  apk="$(built_debug_apk "$build_log")" || return 1
   apk_name="$(basename "$apk")"
-  log_dir="$(mktemp -d build/install-debug-install.XXXXXX)"
 
   # Dispatch every install without waiting for a device.
   echo "正在并发安装到 ${count} 台设备"
