@@ -23,8 +23,6 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
@@ -74,6 +72,7 @@ fun LocalSettingScreen(
     val imageSource by imageSources.state.collectAsState()
     val ui by settingsViewModel.uiState.collectAsState()
     val cachePath by cachePathViewModel.state.collectAsState()
+    var showImageSourceDialog by remember { mutableStateOf(false) }
     var showCachePathDialog by remember { mutableStateOf(false) }
     val cacheFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         cachePathViewModel.selectDirectory(it)
@@ -100,6 +99,9 @@ fun LocalSettingScreen(
     CommonScaffold(
         title = "\u8bbe\u7f6e",
         overlayContent = {
+            if (showImageSourceDialog) {
+                ImageSourceDialog(imageSources) { showImageSourceDialog = false }
+            }
             SettingSelectDialogContent(
                 visible = isOpenSettingSelectDialog,
                 settingType = settingType,
@@ -316,19 +318,8 @@ fun LocalSettingScreen(
             }
             item {
                 LocalSettingsSection(title = "\u9605\u8bfb") {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text("漫画图源", style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            imageSource.sources.forEach { source ->
-                                FilterChip(
-                                    selected = source.id == imageSource.selected,
-                                    enabled = !imageSource.switching,
-                                    onClick = { imageSources.select(source.id) },
-                                    label = { Text(source.title) },
-                                )
-                            }
-                        }
-                        if (imageSource.switching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    SettingsNavigationRow(Icons.Rounded.Image, "漫画图源", imageSource.title) {
+                        if (!imageSource.switching) showImageSourceDialog = true
                     }
                     SettingsNavigationRow(Icons.Rounded.Tune, "\u56fe\u7247\u9884\u52a0\u8f7d", prefetchText(ui.prefetchCount)) {
                         openSetting(SettingType.PrefetchCount)
